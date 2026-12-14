@@ -1,0 +1,49 @@
+{
+  "name": "lumen-wallpaper",
+  "productName": "Lumen by easy",
+  "version": "1.2.1",
+  "description": "Selector de wallpapers minimalista",
+  "main": "src/main.js",
+  "author": "Jorge Bordones",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --x64"
+  },
+  "build": {
+    "appId": "tech.byeasy.lumen",
+    "productName": "Lumen by easy",
+    "files": [
+      "src/**/*"
+    ],
+    "win": {
+      "target": [
+        "zip"
+      ],
+      "signAndEditExecutable": false,
+      "executableName": "Lumen",
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Lumen by easy",
+      "runAfterFinish": true,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "artifactName": "Lumen-by-easy-Setup-${version}.${ext}",
+      "deleteAppDataOnUninstall": false
+    },
+    "artifactName": "Lumen-by-easy-${version}-win.${ext}",
+    "afterPack": "build/afterPack.js"
+  },
+  "devDependencies": {
+    "@fontsource-variable/dm-sans": "^5.3.1",
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8",
+    "pe-library": "^0.4.1",
+    "resedit": "^2.0.3"
+  }
+}

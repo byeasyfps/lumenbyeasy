@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' file: data:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'" />
+  <title>Lumen by easy</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="shell" id="shell">
+    <div class="spot" aria-hidden="true"></div>
+    <canvas class="ascii" id="ascii" aria-hidden="true"></canvas>
+    <div class="grain" aria-hidden="true"></div>
+
+    <header class="titlebar">
+      <div class="brand">
+        <span class="mark"></span>
+        <span class="word">Lumen</span>
+        <span class="by">by easy</span>
+      </div>
+      <div class="titlebar-right">
+        <div class="timer" id="timer" data-i18n-title="timerTitle">
+          <svg viewBox="0 0 20 20"><circle class="track" cx="10" cy="10" r="7.5"/><circle class="prog" id="timerProg" cx="10" cy="10" r="7.5"/></svg>
+          <span id="timerText">5:00</span>
+        </div>
+        <button class="icon-btn" id="btnSettings" data-i18n-title="settings">
+          <svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
+        </button>
+        <button class="icon-btn" id="btnMin" data-i18n-title="minimize">
+          <svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg>
+        </button>
+        <button class="icon-btn close" id="btnClose" data-i18n-title="close">
+          <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <section class="hero">
+      <div>
+        <h1 id="count"></h1>
+        <p class="sub" id="sub"></p>
+      </div>
+      <button class="random-btn" id="btnRandom">
+        <svg viewBox="0 0 24 24"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
+        <span data-i18n="random"></span>
+      </button>
+    </section>
+
+    <nav class="toolbar" id="toolbar">
+      <div class="seg" id="seg">
+        <span class="seg-thumb" id="segThumb"></span>
+        <button data-view="all" class="on" data-i18n="viewAll"></button>
+        <button data-view="folders" data-i18n="viewFolders"></button>
+      </div>
+      <div class="tools">
+        <button class="tool" id="btnFav" data-i18n-title="favOnlyTitle">
+          <svg viewBox="0 0 24 24"><path d="M12 20s-7.5-4.6-7.5-10.1A4.4 4.4 0 0 1 12 7.3a4.4 4.4 0 0 1 7.5 2.6C19.5 15.4 12 20 12 20z"/></svg>
+          <span data-i18n="favorites"></span>
+          <em id="favCount">0</em>
+        </button>
+        <button class="tool" id="btnSort">
+          <svg viewBox="0 0 24 24" class="sort-ico"><path class="sa" d="M7 4v16M3.5 16.5 7 20l3.5-3.5"/><path class="sb" d="M17 20V4M13.5 7.5 17 4l3.5 3.5"/></svg>
+          <span id="sortLabel"></span>
+        </button>
+      </div>
+    </nav>
+
+    <main class="library" id="library">
+      <div class="grid" id="grid"></div>
+
+      <div class="empty" id="empty" hidden>
+        <div class="orb"></div>
+        <h2 id="emptyTitle"></h2>
+        <p id="emptyText"></p>
+        <button class="primary" id="btnPick"></button>
+      </div>
+    </main>
+
+    <!-- Ajustes -->
+    <div class="scrim" id="scrim"></div>
+    <aside class="panel" id="panel">
+      <h3 data-i18n="settings"></h3>
+      <label class="row">
+        <span data-i18n="autostart"></span>
+        <input type="checkbox" id="optAutostart" class="switch" />
+      </label>
+      <div class="row col">
+        <span data-i18n="closeAfter"></span>
+        <div class="chips" id="chips">
+          <button data-min="1">1 min</button>
+          <button data-min="3">3 min</button>
+          <button data-min="5">5 min</button>
+          <button data-min="10">10 min</button>
+        </div>
+      </div>
+      <label class="row">
+        <span data-i18n="language"></span>
+        <select class="lang" id="optLang"></select>
+      </label>
+      <div class="row col">
+        <span data-i18n="sourceFolders"></span>
+        <ul class="folders" id="folderList"></ul>
+        <button class="ghost add" id="btnAdd">
+          <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+          <span data-i18n="addFolder"></span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Selección para carpeta -->
+    <div class="selbar" id="selbar">
+      <div class="sel-txt"><b id="selName">Carpeta</b><span id="selCount"></span></div>
+      <button class="ghost" id="selCancel" data-i18n="cancel"></button>
+      <button class="primary small" id="selSave" data-i18n="save"></button>
+    </div>
+
+    <!-- Diálogo -->
+    <div class="modal" id="modal">
+      <div class="dialog" id="dialog" role="dialog">
+        <h3 id="mTitle"></h3>
+        <p id="mText"></p>
+        <input id="mInput" type="text" maxlength="60" autocomplete="off" spellcheck="false" />
+        <div class="btn-row">
+          <button type="button" class="ghost" id="mCancel" data-i18n="cancel"></button>
+          <button type="button" class="primary small" id="mOk">Continuar</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Aplicado -->
+    <div class="applied" id="applied">
+      <div class="applied-bg" id="appliedBg"></div>
+      <div class="applied-center">
+        <div class="check-wrap">
+          <svg viewBox="0 0 80 80" class="check">
+            <circle class="spin" cx="40" cy="40" r="34"/>
+            <circle class="ring" cx="40" cy="40" r="34"/>
+            <path class="tick" d="M26 41.5l9.5 9.5L55 31"/>
+          </svg>
+        </div>
+        <p class="applied-title" id="appliedTitle"></p>
+        <p class="applied-name" id="appliedName"></p>
+      </div>
+    </div>
+
+    <div class="toast" id="toast"></div>
+  </div>
+  <script src="i18n.js"></script>
+  <script src="renderer.js"></script>
+</body>
+</html>
