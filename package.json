@@ -1,7 +1,7 @@
 {
   "name": "lumen-wallpaper",
   "productName": "Lumen by easy",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "description": "Selector de wallpapers minimalista",
   "main": "src/main.js",
   "author": "Jorge Bordones",

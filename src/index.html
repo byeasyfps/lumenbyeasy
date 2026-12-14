@@ -94,6 +94,10 @@
         </div>
       </div>
       <label class="row">
+        <span data-i18n="previewFirst"></span>
+        <input type="checkbox" id="optPreview" class="switch" />
+      </label>
+      <label class="row">
         <span data-i18n="language"></span>
         <select class="lang" id="optLang"></select>
       </label>
@@ -145,6 +149,30 @@
 
     <div class="toast" id="toast"></div>
   </div>
+  <!-- Vista previa a pantalla completa -->
+  <div class="preview" id="preview">
+    <div class="pv-img low" id="pvLow"></div>
+    <div class="pv-img high" id="pvHigh"></div>
+    <div class="pv-shade"></div>
+    <button class="pv-nav prev" id="pvPrev"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+    <button class="pv-nav next" id="pvNext"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+    <div class="pv-bar" id="pvBar">
+      <div class="pv-txt"><b id="pvName"></b><span id="pvPos"></span></div>
+      <button class="ghost" id="pvBack" data-i18n="back2"></button>
+      <button class="primary small" id="pvApply" data-i18n="setWallpaper"></button>
+    </div>
+    <div class="pv-done" id="pvDone">
+      <div class="check-wrap">
+        <svg viewBox="0 0 80 80" class="check">
+          <circle class="spin" cx="40" cy="40" r="34"/>
+          <circle class="ring" cx="40" cy="40" r="34"/>
+          <path class="tick" d="M26 41.5l9.5 9.5L55 31"/>
+        </svg>
+      </div>
+      <p class="applied-title" id="pvDoneTitle"></p>
+    </div>
+  </div>
+
   <script src="i18n.js"></script>
   <script src="renderer.js"></script>
 </body>

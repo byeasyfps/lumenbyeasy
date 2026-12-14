@@ -35,6 +35,9 @@ let minutes = 5;
 let remaining = 0;
 let tick = null;
 let emptyAction = null;
+let previewFirst = true;
+let previewing = null; // { list, i }
+let pvSize = { w: 1920, h: 1080 };
 
 /* ---------- utils ---------- */
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -51,6 +54,52 @@ function toast(msg) {
   toast._t = setTimeout(() => el.classList.remove('show'), 2600);
 }
 const saveCollections = () => api.settings({ collections });
+
+/* ---------- escalado de imágenes en workers (4K, 8K, 20 MB+) ---------- */
+const workers = { thumb: new Worker('resize-worker.js'), preview: new Worker('resize-worker.js') };
+const chains = { thumb: Promise.resolve(), preview: Promise.resolve() };
+const pending = new Map();
+let jobId = 0;
+for (const w of Object.values(workers)) {
+  w.onmessage = ({ data }) => {
+    const p = pending.get(data.id);
+    pending.delete(data.id);
+    if (p) data.error ? p.reject(new Error(data.error)) : p.resolve(data.buf);
+  };
+}
+function resizeIn(kind, buf, w, h) {
+  const run = () =>
+    new Promise((resolve, reject) => {
+      const id = ++jobId;
+      pending.set(id, { resolve, reject });
+      workers[kind].postMessage({ id, buf, w, h }, [buf]);
+    });
+  const p = chains[kind].then(run, run);
+  chains[kind] = p.catch(() => {});
+  return p;
+}
+async function scaled(file, w, h, kind) {
+  const c = await api.cacheGet(file, `${kind}-${w}x${h}`);
+  if (c.url) return c.url;
+  if (!c.key) return null;
+  const bytes = await api.readImage(file);
+  if (!bytes) return null;
+  const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  const out = await resizeIn(kind, buf, w, h);
+  return api.cachePut(c.key, new Uint8Array(out));
+}
+// imagen del tamaño de la pantalla: nunca se carga el original en la interfaz
+function previewUrl(item) {
+  if (!item.preview) item.preview = scaled(item.path, pvSize.w, pvSize.h, 'preview').catch(() => null);
+  return item.preview;
+}
+function decoded(url) {
+  return new Promise((resolve) => {
+    const im = new Image();
+    im.src = url;
+    im.decode().then(() => resolve(true), () => resolve(false));
+  });
+}
 
 /* ---------- ascii texture ---------- */
 (function ascii() {
@@ -114,7 +163,7 @@ function startTimer() {
   clearInterval(tick);
   tick = setInterval(() => {
     // en pausa mientras aplicas un wallpaper o editas una carpeta
-    if (busy || selecting || modalOpen) {
+    if (busy || selecting || modalOpen || previewing) {
       startedAt += 1000;
       return;
     }
@@ -126,6 +175,7 @@ function startTimer() {
 async function closeApp() {
   clearInterval(tick);
   shell.classList.add('out');
+  $('preview').classList.add('out');
   await sleep(620);
   api.quit();
 }
@@ -202,7 +252,8 @@ const io = new IntersectionObserver(
 async function loadThumb(card) {
   const item = byPath.get(card.dataset.path);
   if (!item) return;
-  const url = item.thumb || (await api.thumb(item.path));
+  let url = item.thumb || (await api.thumb(item.path));
+  if (!url) url = await scaled(item.path, 640, 400, 'thumb').catch(() => null);
   if (!url) return card.classList.add('loaded');
   item.thumb = url;
   const img = card.querySelector('img');
@@ -233,7 +284,7 @@ function makeCard(it) {
     if (e.target.closest('.fav, .unpin')) return;
     if (selecting) return toggleSelect(it.path, card);
     clearTimeout(clickT);
-    clickT = setTimeout(() => choose(it.path), 240);
+    clickT = setTimeout(() => pick(it.path), 240);
   });
   card.addEventListener('dblclick', (e) => {
     if (selecting || e.target.closest('.fav, .unpin')) return;
@@ -254,7 +305,7 @@ function makeCard(it) {
   });
   card.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter') return;
-    selecting ? toggleSelect(it.path, card) : choose(it.path);
+    selecting ? toggleSelect(it.path, card) : pick(it.path);
   });
   card.addEventListener('animationend', (e) => e.target === card && card.classList.remove('enter'));
   io.observe(card);
@@ -284,7 +335,8 @@ function makeTile(c, i) {
   const imgs = el.querySelectorAll('img');
   cover.forEach(async (p, k) => {
     const it = byPath.get(p);
-    const url = it.thumb || (await api.thumb(p));
+    let url = it.thumb || (await api.thumb(p));
+    if (!url) url = await scaled(p, 640, 400, 'thumb').catch(() => null);
     if (!url) return;
     it.thumb = url;
     imgs[k].onload = () => imgs[k].classList.add('in');
@@ -371,10 +423,10 @@ function render({ animate = true } = {}) {
     $('sub').textContent = t('favSub');
   } else if (view === 'folders' && openCol) {
     $('count').innerHTML = esc(col(openCol).name);
-    $('sub').textContent = t('subMain');
+    $('sub').textContent = t(previewFirst ? 'subPreview' : 'subMain');
   } else {
     $('count').innerHTML = items.length ? em(items.length, 'wallpaper', 'wallpapers') : esc(t('heroDefault'));
-    $('sub').textContent = folders.length ? t('subMain') : t('subDefault');
+    $('sub').textContent = folders.length ? t(previewFirst ? 'subPreview' : 'subMain') : t('subDefault');
   }
   $('favCount').textContent = items.filter((x) => favs.has(x.path)).length;
   btnRandom.disabled = !!selecting || (list ? total < 1 : items.length < 1);
@@ -526,11 +578,9 @@ async function choose(path, fromRandom = false) {
   const overlay = $('applied');
   const bg = $('appliedBg');
   bg.style.backgroundImage = item.thumb ? `url("${item.thumb}")` : 'none';
-  if (item.url) {
-    const full = new Image();
-    full.onload = () => (bg.style.backgroundImage = `url("${item.url}")`);
-    full.src = item.url;
-  }
+  previewUrl(item).then(async (u) => {
+    if (u && (await decoded(u))) bg.style.backgroundImage = `url("${u}")`;
+  });
   $('appliedTitle').textContent = t('applying');
   $('appliedName').textContent = item.name;
   overlay.classList.remove('done');
@@ -553,6 +603,100 @@ async function choose(path, fromRandom = false) {
   }
 }
 
+/* ---------- preview ---------- */
+function pick(path) {
+  if (busy || selecting) return;
+  previewFirst ? openPreview(path) : choose(path);
+}
+let pvToken = 0;
+let idleT = null;
+function wake() {
+  const pv = $('preview');
+  pv.classList.remove('idle');
+  clearTimeout(idleT);
+  idleT = setTimeout(() => previewing && !busy && pv.classList.add('idle'), 2400);
+}
+async function showPreviewItem() {
+  const { list, i } = previewing;
+  const item = byPath.get(list[i]);
+  const token = ++pvToken;
+  const low = $('pvLow'), high = $('pvHigh');
+  high.classList.remove('in');
+  low.style.backgroundImage = item.thumb ? `url("${item.thumb}")` : 'none';
+  $('pvName').textContent = item.name;
+  $('pvPos').textContent = list.length > 1 ? `${i + 1} / ${list.length}` : '';
+  $('pvPrev').hidden = $('pvNext').hidden = list.length < 2;
+  const url = await previewUrl(item);
+  if (token !== pvToken || !url) return;
+  if (!(await decoded(url)) || token !== pvToken) return;
+  high.style.backgroundImage = `url("${url}")`;
+  requestAnimationFrame(() => high.classList.add('in'));
+  // precarga vecinos
+  if (list.length > 1) {
+    [i + 1, i - 1].forEach((k) => previewUrl(byPath.get(list[(k + list.length) % list.length])));
+  }
+}
+async function openPreview(path, list) {
+  if (busy || selecting || previewing) return;
+  list = list || [...grid.querySelectorAll('.card')].map((c) => c.dataset.path);
+  if (!list.includes(path)) list = [path];
+  previewing = { list, i: list.indexOf(path) };
+  togglePanel(false);
+  shell.classList.add('hide');
+  await sleep(260);
+  await api.previewMode(true);
+  showPreviewItem();
+  const pv = $('preview');
+  pv.classList.remove('applying', 'done', 'out');
+  pv.classList.add('show');
+  wake();
+}
+async function closePreview() {
+  if (!previewing || busy) return;
+  const pv = $('preview');
+  pv.classList.remove('show');
+  await sleep(320);
+  await api.previewMode(false);
+  previewing = null;
+  pvToken++;
+  shell.classList.remove('hide');
+}
+function stepPreview(d) {
+  if (!previewing || busy || previewing.list.length < 2) return;
+  const n = previewing.list.length;
+  previewing.i = (previewing.i + d + n) % n;
+  showPreviewItem();
+  wake();
+}
+async function applyPreview() {
+  if (!previewing || busy) return;
+  busy = true;
+  const item = byPath.get(previewing.list[previewing.i]);
+  const pv = $('preview');
+  pv.classList.remove('idle', 'done');
+  pv.classList.add('applying');
+  $('pvDoneTitle').textContent = t('applying');
+  const started = Date.now();
+  try {
+    await api.apply(item.path);
+    const wait = 700 - (Date.now() - started);
+    if (wait > 0) await sleep(wait);
+    pv.classList.add('done');
+    $('pvDoneTitle').textContent = t('done');
+    await sleep(1600);
+    await closeApp();
+  } catch {
+    pv.classList.remove('applying');
+    busy = false;
+    toast(t('applyFail'));
+  }
+}
+$('pvBack').onclick = closePreview;
+$('pvApply').onclick = applyPreview;
+$('pvPrev').onclick = () => stepPreview(-1);
+$('pvNext').onclick = () => stepPreview(1);
+$('preview').addEventListener('pointermove', wake);
+
 /* ---------- random ---------- */
 function cardsInView() {
   const lib = library.getBoundingClientRect();
@@ -567,10 +711,11 @@ async function randomPick() {
   if (!all.length) {
     // vista general de carpetas: elige entre toda la biblioteca
     if (!items.length) return;
-    return choose(items[Math.floor(Math.random() * items.length)].path, true);
+    const p = items[Math.floor(Math.random() * items.length)].path;
+    return previewFirst ? openPreview(p, items.map((i) => i.path)) : choose(p, true);
   }
   const final = all[Math.floor(Math.random() * all.length)];
-  if (all.length === 1) return choose(final.dataset.path);
+  if (all.length === 1) return pick(final.dataset.path);
 
   busy = true;
   btnRandom.disabled = true;
@@ -599,7 +744,11 @@ async function randomPick() {
   final.classList.replace('spot', 'chosen');
   await sleep(420);
   busy = false;
-  choose(final.dataset.path, true);
+  if (previewFirst) {
+    grid.querySelectorAll('.dim, .chosen, .spot').forEach((c) => c.classList.remove('dim', 'chosen', 'spot'));
+    btnRandom.disabled = false;
+    openPreview(final.dataset.path);
+  } else choose(final.dataset.path, true);
 }
 
 /* ---------- toolbar ---------- */
@@ -699,6 +848,11 @@ $('optLang').onchange = (e) => {
   cards.clear(); // las tarjetas guardan textos traducidos
   render({ animate: false });
 };
+$('optPreview').onchange = (e) => {
+  previewFirst = e.target.checked;
+  api.settings({ previewFirst });
+  render({ animate: false });
+};
 $('optAutostart').onchange = (e) => api.settings({ autostart: e.target.checked });
 $('chips').onclick = (e) => {
   const m = +e.target.dataset.min;
@@ -711,6 +865,14 @@ $('chips').onclick = (e) => {
 
 window.addEventListener('keydown', (e) => {
   if (busy) return;
+  if (previewing) {
+    if (e.key === 'Escape') closePreview();
+    else if (e.key === 'ArrowRight') stepPreview(1);
+    else if (e.key === 'ArrowLeft') stepPreview(-1);
+    else if (e.key === 'Enter') applyPreview();
+    wake();
+    return;
+  }
   if (modalOpen) {
     if (e.key === 'Escape') ask.cancel && ask.cancel();
     return;
@@ -740,6 +902,9 @@ window.addEventListener('keydown', (e) => {
   sel.value = window.lang;
   applyI18n();
   $('optAutostart').checked = st.autostart;
+  previewFirst = st.previewFirst !== false;
+  $('optPreview').checked = previewFirst;
+  api.previewSize().then((z) => (pvSize = z));
   paintChips();
   paintSort();
   await document.fonts.ready;

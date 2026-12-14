@@ -1,6 +1,8 @@
 // Idiomas de Lumen. Inglés por defecto.
 window.I18N = {
   en: {
+    subPreview: "Click to preview  \u00b7  double-click to favorite",
+    previewFirst: "Preview before applying", setWallpaper: "Set as wallpaper", back2: "Back",
     _name: 'English',
     timerTitle: 'Lumen closes itself so it never runs in the background',
     settings: 'Settings', minimize: 'Minimize', close: 'Close',
@@ -54,6 +56,8 @@ window.I18N = {
     pickTitle: 'Add wallpaper folders',
   },
   es: {
+    subPreview: "Clic para ver en pantalla  \u00b7  doble clic para guardar en favoritos",
+    previewFirst: "Vista previa antes de aplicar", setWallpaper: "Poner como wallpaper", back2: "Volver",
     _name: 'Español',
     timerTitle: 'Lumen se cierra sola para no quedar en segundo plano',
     settings: 'Ajustes', minimize: 'Minimizar', close: 'Cerrar',
@@ -107,6 +111,8 @@ window.I18N = {
     pickTitle: 'Añadir carpetas de wallpapers',
   },
   de: {
+    subPreview: "Klicken f\u00fcr Vorschau  \u00b7  Doppelklick f\u00fcr Favoriten",
+    previewFirst: "Vorschau vor dem Anwenden", setWallpaper: "Als Hintergrund festlegen", back2: "Zur\u00fcck",
     _name: 'Deutsch',
     timerTitle: 'Lumen schließt sich selbst, damit nichts im Hintergrund läuft',
     settings: 'Einstellungen', minimize: 'Minimieren', close: 'Schließen',
@@ -160,6 +166,8 @@ window.I18N = {
     pickTitle: 'Hintergrund-Ordner hinzufügen',
   },
   fr: {
+    subPreview: "Clic pour l'aper\u00e7u  \u00b7  double-clic pour ajouter aux favoris",
+    previewFirst: "Aper\u00e7u avant d'appliquer", setWallpaper: "D\u00e9finir comme fond d'\u00e9cran", back2: "Retour",
     _name: 'Français',
     timerTitle: "Lumen se ferme toute seule pour ne pas tourner en arrière-plan",
     settings: 'Réglages', minimize: 'Réduire', close: 'Fermer',
@@ -213,6 +221,8 @@ window.I18N = {
     pickTitle: "Ajouter des dossiers de fonds d'écran",
   },
   pt: {
+    subPreview: "Clique para ver a pr\u00e9via  \u00b7  clique duplo para favoritar",
+    previewFirst: "Pr\u00e9via antes de aplicar", setWallpaper: "Usar como wallpaper", back2: "Voltar",
     _name: 'Português',
     timerTitle: 'O Lumen fecha sozinho para não ficar em segundo plano',
     settings: 'Ajustes', minimize: 'Minimizar', close: 'Fechar',

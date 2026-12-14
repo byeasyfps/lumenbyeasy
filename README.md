@@ -13,6 +13,8 @@ Windows may show "Windows protected your PC" because the app is not code-signed 
 ## Features
 
 - Opens at login and closes by itself after you choose, or after a few minutes
+- Full-screen preview before applying, with arrows to browse (can be turned off in Settings)
+- Smooth with 4K, 8K and very large image files
 - Random pick from everything, your favorites or one folder
 - Custom folders: name them and choose which wallpapers go in each
 - Favorites with a double-click
