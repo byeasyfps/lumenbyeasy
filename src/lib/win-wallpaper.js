@@ -2,11 +2,24 @@
 
 const { execFile } = require('child_process');
 
+// Windows Fill: scale until the screen is covered, then crop overflow.
+// Same mode the Settings app uses by default, so 16:9 / 4K files stay uncropped
+// on a 16:9 monitor and are never rewritten or downscaled by Lumen.
+const WALLPAPER_STYLE_FILL = '10';
+const TILE_WALLPAPER_OFF = '0';
+const JPEG_IMPORT_QUALITY = 100;
+const DWPOS_FILL = 4;
+const SPI_SETDESKWALLPAPER = 20;
+const SPIF_UPDATE_AND_SEND = 3;
+
 const PS_SET = `
 $ErrorActionPreference = 'Stop'
 $p = $env:LUMEN_WALLPAPER
-Set-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop' -Name WallpaperStyle -Value '10'
-Set-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop' -Name TileWallpaper -Value '0'
+if (-not $p) { throw 'Missing wallpaper path' }
+if (-not (Test-Path -LiteralPath $p)) { throw 'Wallpaper file not found' }
+Set-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop' -Name WallpaperStyle -Value '${WALLPAPER_STYLE_FILL}'
+Set-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop' -Name TileWallpaper -Value '${TILE_WALLPAPER_OFF}'
+New-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop' -Name JPEGImportQuality -Value ${JPEG_IMPORT_QUALITY} -PropertyType DWord -Force | Out-Null
 Add-Type -TypeDefinition @"
 using System.Runtime.InteropServices;
 public static class LumenWP {
@@ -14,7 +27,7 @@ public static class LumenWP {
   public static extern bool SystemParametersInfo(int a, int b, string c, int d);
 }
 "@
-if (-not [LumenWP]::SystemParametersInfo(20, 0, $p, 3)) { throw 'SPI failed' }
+if (-not [LumenWP]::SystemParametersInfo(${SPI_SETDESKWALLPAPER}, 0, $p, ${SPIF_UPDATE_AND_SEND})) { throw 'SPI failed' }
 `;
 
 const PS_COM = `
@@ -64,15 +77,24 @@ public static class LumenDW {
     }
     return list;
   }
+  public static void SetFill(string file) {
+    var api = Api();
+    api.SetPosition(${DWPOS_FILL}); // DWPOS_FILL
+    api.SetWallpaper(null, file);
+  }
   public static void SetOne(string monitorId, string file) {
     var api = Api();
-    api.SetPosition(4); // DWPOS_FILL
+    api.SetPosition(${DWPOS_FILL}); // DWPOS_FILL
     api.SetWallpaper(monitorId, file);
   }
   public static void SetAll(string file) {
     var api = Api();
-    api.SetPosition(4);
+    api.SetPosition(${DWPOS_FILL});
     uint n = api.GetMonitorDevicePathCount();
+    if (n == 0) {
+      api.SetWallpaper(null, file);
+      return;
+    }
     for (uint i = 0; i < n; i++) {
       api.SetWallpaper(api.GetMonitorDevicePathAt(i), file);
     }
@@ -80,6 +102,19 @@ public static class LumenDW {
 }
 "@
 `;
+
+function wallpaperApplySpec(file) {
+  return {
+    file,
+    style: WALLPAPER_STYLE_FILL,
+    tile: TILE_WALLPAPER_OFF,
+    jpegQuality: JPEG_IMPORT_QUALITY,
+    position: DWPOS_FILL,
+    spiAction: SPI_SETDESKWALLPAPER,
+    spiFlags: SPIF_UPDATE_AND_SEND,
+    rewriteImage: false,
+  };
+}
 
 function runPs(command, env = {}, timeout = 25000) {
   return new Promise((resolve, reject) => {
@@ -95,8 +130,30 @@ function runPs(command, env = {}, timeout = 25000) {
   });
 }
 
+function prepareDesktopKeys() {
+  return runPs(
+    `
+$ErrorActionPreference = 'Stop'
+Set-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop' -Name WallpaperStyle -Value '${WALLPAPER_STYLE_FILL}'
+Set-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop' -Name TileWallpaper -Value '${TILE_WALLPAPER_OFF}'
+New-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop' -Name JPEGImportQuality -Value ${JPEG_IMPORT_QUALITY} -PropertyType DWord -Force | Out-Null
+`,
+    {},
+    12000
+  );
+}
+
 function setWallpaperSpi(file) {
   return runPs(PS_SET, { LUMEN_WALLPAPER: file }, 20000);
+}
+
+async function setWallpaperFill(file) {
+  try {
+    await prepareDesktopKeys();
+    await runPs(PS_COM + '\n[LumenDW]::SetFill($env:LUMEN_WALLPAPER)', { LUMEN_WALLPAPER: file });
+  } catch {
+    await setWallpaperSpi(file);
+  }
 }
 
 async function listMonitors() {
@@ -118,15 +175,25 @@ async function listMonitors() {
     });
 }
 
-function setWallpaperMonitor(monitorId, file) {
-  return runPs(PS_COM + '\n[LumenDW]::SetOne($env:LUMEN_MONITOR, $env:LUMEN_WALLPAPER)', {
-    LUMEN_MONITOR: monitorId,
-    LUMEN_WALLPAPER: file,
-  });
+async function setWallpaperMonitor(monitorId, file) {
+  try {
+    await prepareDesktopKeys();
+    await runPs(PS_COM + '\n[LumenDW]::SetOne($env:LUMEN_MONITOR, $env:LUMEN_WALLPAPER)', {
+      LUMEN_MONITOR: monitorId,
+      LUMEN_WALLPAPER: file,
+    });
+  } catch {
+    await setWallpaperSpi(file);
+  }
 }
 
-function setWallpaperAllMonitors(file) {
-  return runPs(PS_COM + '\n[LumenDW]::SetAll($env:LUMEN_WALLPAPER)', { LUMEN_WALLPAPER: file });
+async function setWallpaperAllMonitors(file) {
+  try {
+    await prepareDesktopKeys();
+    await runPs(PS_COM + '\n[LumenDW]::SetAll($env:LUMEN_WALLPAPER)', { LUMEN_WALLPAPER: file });
+  } catch {
+    await setWallpaperSpi(file);
+  }
 }
 
 function matchMonitor(monitors, display) {
@@ -150,7 +217,17 @@ function matchMonitor(monitors, display) {
 }
 
 module.exports = {
+  WALLPAPER_STYLE_FILL,
+  TILE_WALLPAPER_OFF,
+  JPEG_IMPORT_QUALITY,
+  DWPOS_FILL,
+  SPI_SETDESKWALLPAPER,
+  SPIF_UPDATE_AND_SEND,
+  PS_SET,
+  PS_COM,
+  wallpaperApplySpec,
   setWallpaperSpi,
+  setWallpaperFill,
   listMonitors,
   setWallpaperMonitor,
   setWallpaperAllMonitors,
