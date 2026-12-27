@@ -193,6 +193,9 @@
         <button type="button" class="primary wide shimmer" id="upsellGet" data-i18n="getPro"></button>
         <button type="button" class="text-link" id="upsellSign" data-i18n="signInPro"></button>
         <button type="button" class="text-link faint" id="upsellLater" data-i18n="notNow"></button>
+        <div class="upsell-timer" id="upsellTimer" hidden aria-hidden="true">
+          <i id="upsellTimerBar"></i>
+        </div>
       </div>
     </div>
 
@@ -252,6 +255,7 @@
   </div>
 
   <script src="i18n.js"></script>
+  <script src="lib/upsell.js"></script>
   <script src="renderer.js"></script>
   <script src="pro-ui.js"></script>
 </body>

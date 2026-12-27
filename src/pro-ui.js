@@ -17,6 +17,10 @@
   let dropKind = 'desktop';
   let publicCatalog = { drops: [], covers: {}, offline: false };
   let upsellOpen = false;
+  let upsellAuto = false;
+  let upsellTimer = null;
+  let upsellHover = false;
+  let upsellFocus = false;
 
   const isPro = () => proState && proState.mode === 'pro';
 
@@ -422,20 +426,71 @@
     if (locked) locked.onclick = () => api.openExternal('https://www.byeasy.tech/lumen');
   }
 
+  function upsellApi() {
+    return window.LumenUpsell || {};
+  }
+
+  function paintUpsellTimer(progress) {
+    const bar = $('upsellTimerBar');
+    if (bar) bar.style.transform = `scaleX(${Math.max(0, Math.min(1, progress))})`;
+  }
+
+  function stopUpsellTimer() {
+    if (upsellTimer) upsellTimer.stop();
+    upsellTimer = null;
+    const wrap = $('upsellTimer');
+    if (wrap) wrap.hidden = true;
+    upsellHover = false;
+    upsellFocus = false;
+  }
+
+  function syncUpsellTimerPause() {
+    if (!upsellTimer || !upsellAuto) return;
+    if (upsellHover || upsellFocus) upsellTimer.pause();
+    else upsellTimer.resume();
+  }
+
+  function startUpsellTimer() {
+    stopUpsellTimer();
+    const U = upsellApi();
+    if (typeof U.createDismissTimer !== 'function') return;
+    const wrap = $('upsellTimer');
+    if (wrap) wrap.hidden = false;
+    paintUpsellTimer(1);
+    upsellTimer = U.createDismissTimer({
+      durationMs: U.AUTO_DISMISS_MS || 10000,
+      onTick: (progress) => paintUpsellTimer(progress),
+      onExpire: () => closeUpsell({ dismissed: true }),
+    });
+    upsellTimer.start();
+    const dialog = $('upsellDialog');
+    upsellHover = !!(dialog && dialog.matches(':hover'));
+    upsellFocus = !!(dialog && dialog.contains(document.activeElement));
+    syncUpsellTimerPause();
+  }
+
   async function openUpsell({ force = false, auto = false } = {}) {
     if (isPro()) return;
     if (!force && !auto) return;
     await fillUpsell();
     $('upsellModal').classList.add('show');
     upsellOpen = true;
+    upsellAuto = !!auto;
     pause(true);
-    if (auto) await api.upsellShown();
+    if (auto) {
+      startUpsellTimer();
+      await api.upsellShown();
+    } else {
+      stopUpsellTimer();
+    }
   }
 
   async function closeUpsell({ dismissed = true } = {}) {
     if (!upsellOpen) return;
+    stopUpsellTimer();
     $('upsellModal').classList.remove('show');
     upsellOpen = false;
+    upsellAuto = false;
     pause(false);
     if (dismissed) await api.upsellDismissed();
   }
@@ -583,6 +638,24 @@
       openSignIn();
     };
     $('upsellModal').onclick = (e) => e.target === $('upsellModal') && closeUpsell();
+    const dialog = $('upsellDialog');
+    dialog.addEventListener('mouseenter', () => {
+      upsellHover = true;
+      syncUpsellTimerPause();
+    });
+    dialog.addEventListener('mouseleave', () => {
+      upsellHover = false;
+      syncUpsellTimerPause();
+    });
+    dialog.addEventListener('focusin', () => {
+      upsellFocus = true;
+      syncUpsellTimerPause();
+    });
+    dialog.addEventListener('focusout', (e) => {
+      if (dialog.contains(e.relatedTarget)) return;
+      upsellFocus = false;
+      syncUpsellTimerPause();
+    });
   }
   bindUi();
   paintLocks();
@@ -600,7 +673,12 @@
       bindUi();
       publicCatalog = await api.publicDrops();
       if (st.view === 'pro') await renderPro();
-      if (st.showUpsell && !isPro()) await openUpsell({ auto: true });
+      if (st.showUpsell && !isPro()) {
+        const delay = (window.LumenUpsell && window.LumenUpsell.STARTUP_DELAY_MS) || 300;
+        setTimeout(() => {
+          if (!isPro()) openUpsell({ auto: true });
+        }, delay);
+      }
     },
     onView: async (view, ctx) => {
       if (ctx) {

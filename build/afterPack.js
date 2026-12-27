@@ -40,4 +40,16 @@ exports.default = async function afterPack(ctx) {
   res.outputResource(exe);
   fs.writeFileSync(exePath, Buffer.from(exe.generate()));
   console.log('  • icono incrustado en', path.basename(exePath));
+
+  const localesDir = path.join(ctx.appOutDir, 'locales');
+  const keepLocales = new Set(['en-US.pak', 'es.pak', 'es-419.pak']);
+  if (fs.existsSync(localesDir)) {
+    let removed = 0;
+    for (const name of fs.readdirSync(localesDir)) {
+      if (!name.endsWith('.pak') || keepLocales.has(name)) continue;
+      fs.unlinkSync(path.join(localesDir, name));
+      removed += 1;
+    }
+    console.log('  • locales recortados:', removed, 'sin tocar', [...keepLocales].join(', '));
+  }
 };
