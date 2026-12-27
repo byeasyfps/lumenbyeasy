@@ -339,7 +339,7 @@
           api.openFolder(card.dataset.path.replace(/[\\/][^\\/]+$/, ''));
           return;
         }
-        window.LumenApp.pick(card.dataset.path);
+        window.LumenApp.pick(card.dataset.path, items.map((it) => it.path));
       };
     });
     const exp = $('exportPhone');

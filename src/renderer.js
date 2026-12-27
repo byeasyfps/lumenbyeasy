@@ -636,7 +636,7 @@ async function resolveApplyOpts() {
   const choice = await window.LumenPro.chooseMonitor();
   return choice;
 }
-async function pick(path) {
+async function pick(path, list) {
   if (busy || selecting) return;
   const opts = await resolveApplyOpts();
   if (opts === null && window.LumenPro && window.LumenPro.isPro()) {
@@ -644,7 +644,7 @@ async function pick(path) {
     if (displays.length > 1) return;
   }
   applyOpts = opts;
-  previewFirst ? openPreview(path) : choose(path);
+  previewFirst ? openPreview(path, list) : choose(path);
 }
 let pvToken = 0;
 let idleT = null;

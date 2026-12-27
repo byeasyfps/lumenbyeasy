@@ -10,7 +10,7 @@ const { createSessionStore } = require('./lib/session');
 const { nextShuffle } = require('./lib/shuffle');
 const { currentPeriod } = require('./lib/daynight');
 const { extractZip } = require('./lib/unzip');
-const { IMAGE_EXT, isInside, classifyWallpaper, walkImages } = require('./lib/paths');
+const { IMAGE_EXT, isInside, classifyWallpaper, walkImages, isDesktopWallpaper, isPhoneDirectoryName, readImageSize } = require('./lib/paths');
 const { sanitizePro, mergePro } = require('./lib/pro-config');
 const { sanitizeUpsell, recordLaunch, shouldAutoShow, markShown, markDismissed } = require('./lib/upsell');
 const winWp = require('./lib/win-wallpaper');
@@ -110,9 +110,12 @@ function scanFolder(root, dir = root, depth = 0, out = []) {
   for (const e of entries) {
     if (e.name.startsWith('.')) continue;
     const full = path.join(dir, e.name);
-    if (e.isDirectory()) scanFolder(root, full, depth + 1, out);
-    else if (IMAGE_EXT.has(path.extname(e.name).toLowerCase())) {
+    if (e.isDirectory()) {
+      if (isPhoneDirectoryName(e.name)) continue;
+      scanFolder(root, full, depth + 1, out);
+    } else if (IMAGE_EXT.has(path.extname(e.name).toLowerCase())) {
       try {
+        if (!isDesktopWallpaper(full)) continue;
         const st = fs.statSync(full);
         out.push({
           path: full,
@@ -129,6 +132,8 @@ function scanFolder(root, dir = root, depth = 0, out = []) {
 }
 
 function imageSize(file) {
+  const header = readImageSize(file);
+  if (header.width && header.height) return header;
   try {
     const img = nativeImage.createFromPath(file);
     if (!img || img.isEmpty()) return { width: 0, height: 0 };
@@ -221,8 +226,14 @@ function inLibrary(file) {
 function setWallpaper(file) {
   return new Promise((resolve, reject) => {
     if (!isWin) return setTimeout(resolve, 400); // modo demo fuera de Windows
-    winWp.setWallpaperSpi(file).then(resolve, reject);
+    winWp.setWallpaperFill(file).then(resolve, reject);
   });
+}
+
+function assertDesktopWallpaper(file) {
+  if (!isDesktopWallpaper(file)) {
+    throw new Error('Phone wallpapers stay in the drop folder and are not applied as a desktop background');
+  }
 }
 
 function currentWallpaper() {
@@ -255,6 +266,7 @@ function displayList() {
 }
 
 async function applyWallpaper(file, { monitorId = null, allMonitors = false } = {}) {
+  assertDesktopWallpaper(file);
   const displays = displayList();
   const pro = isProActive();
   if (!isWin) {
@@ -377,16 +389,16 @@ function poolForSource(source) {
     for (const root of cfg.folders) {
       if (fs.existsSync(root)) items.push(...scanFolder(root).map((i) => i.path));
     }
-    return items;
+    return items.filter((p) => isDesktopWallpaper(p));
   }
-  if (source.type === 'favorites') return cfg.favorites.filter((p) => fs.existsSync(p));
+  if (source.type === 'favorites') return cfg.favorites.filter((p) => fs.existsSync(p) && isDesktopWallpaper(p));
   if (source.type === 'folder') {
     const root = cfg.folders.find((f) => f === source.id) || source.id;
-    return fs.existsSync(root) ? scanFolder(root).map((i) => i.path) : [];
+    return fs.existsSync(root) ? scanFolder(root).map((i) => i.path).filter((p) => isDesktopWallpaper(p)) : [];
   }
   if (source.type === 'collection') {
     const col = cfg.collections.find((c) => c.id === source.id);
-    return col ? col.items.filter((p) => fs.existsSync(p)) : [];
+    return col ? col.items.filter((p) => fs.existsSync(p) && isDesktopWallpaper(p)) : [];
   }
   if (source.type === 'drop') {
     return scanDrop(source.id).desktop.map((i) => i.path);
@@ -399,7 +411,7 @@ function shufflePool() {
   const paths = [];
   if (cfg.pro.shuffleIncludeFolders) {
     for (const root of cfg.folders) {
-      if (fs.existsSync(root)) paths.push(...scanFolder(root).map((i) => i.path));
+      if (fs.existsSync(root)) paths.push(...scanFolder(root).map((i) => i.path).filter((p) => isDesktopWallpaper(p)));
     }
   }
   if (cfg.pro.shuffleIncludeDrops) {
@@ -694,6 +706,7 @@ ipcMain.handle('preview-mode', (_e, on) => {
 
 ipcMain.handle('apply', async (_e, file, opts) => {
   if (!inLibrary(file)) throw new Error('File is not in the library');
+  assertDesktopWallpaper(file);
   const options = opts && typeof opts === 'object' ? opts : {};
   await applyWallpaper(file, {
     monitorId: options.monitorId || null,
