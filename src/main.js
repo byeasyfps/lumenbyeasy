@@ -1,12 +1,22 @@
-const { app, BrowserWindow, ipcMain, dialog, nativeImage, shell, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, nativeImage, shell, screen, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
 const { pathToFileURL } = require('url');
 
-const IMAGE_EXT = new Set(['.jpg', '.jpeg', '.jfif', '.png', '.bmp', '.webp']);
+const api = require('./lib/api');
+const { createSessionStore } = require('./lib/session');
+const { nextShuffle } = require('./lib/shuffle');
+const { currentPeriod } = require('./lib/daynight');
+const { extractZip } = require('./lib/unzip');
+const { IMAGE_EXT, isInside, classifyWallpaper, walkImages } = require('./lib/paths');
+const { sanitizePro, mergePro } = require('./lib/pro-config');
+const winWp = require('./lib/win-wallpaper');
+
 const isWin = process.platform === 'win32';
+const LUMEN_SITE = 'https://www.byeasy.tech/lumen';
+const BILLING_FALLBACK = 'https://polar.sh/byeasy/portal';
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -16,6 +26,21 @@ let win = null;
 const userDir = () => app.getPath('userData');
 const configPath = () => path.join(userDir(), 'config.json');
 const thumbDir = () => path.join(userDir(), 'thumbs');
+const cacheDir = () => path.join(userDir(), 'cache');
+const coverDir = () => path.join(userDir(), 'pro-covers');
+const defaultDropsDir = () => path.join(userDir(), 'pro-drops');
+
+let sessionStore = null;
+let proState = {
+  mode: 'free',
+  email: null,
+  subscriber: null,
+  drops: [],
+  billingPortalUrl: BILLING_FALLBACK,
+  appDownloadUrl: '',
+  offline: false,
+  verifiedAt: null,
+};
 
 /* ---------- config ---------- */
 function readConfig() {
@@ -40,13 +65,22 @@ function getConfig() {
     favorites: Array.isArray(c.favorites) ? c.favorites : [],
     collections: Array.isArray(c.collections) ? c.collections : [],
     sortDir: c.sortDir === 'asc' ? 'asc' : 'desc',
-    view: c.view === 'folders' ? 'folders' : 'all',
+    view: c.view === 'folders' || c.view === 'pro' ? c.view : 'all',
     autostart: c.autostart !== false,
     minutes: c.minutes || 5,
     lastApplied: c.lastApplied || null,
     lang: ['en', 'es', 'de', 'fr', 'pt'].includes(c.lang) ? c.lang : 'en',
     previewFirst: c.previewFirst !== false,
+    pro: sanitizePro(c.pro),
   };
+}
+
+function dropsRoot() {
+  return getConfig().pro.dropsDir || defaultDropsDir();
+}
+
+function dropDir(id) {
+  return path.join(dropsRoot(), String(id).replace(/[^a-zA-Z0-9._-]/g, '_'));
 }
 
 /* ---------- autostart ---------- */
@@ -91,6 +125,53 @@ function scanFolder(root, dir = root, depth = 0, out = []) {
   return out;
 }
 
+function imageSize(file) {
+  try {
+    const img = nativeImage.createFromPath(file);
+    if (!img || img.isEmpty()) return { width: 0, height: 0 };
+    return img.getSize();
+  } catch {
+    return { width: 0, height: 0 };
+  }
+}
+
+function scanDrop(id) {
+  const root = dropDir(id);
+  const files = walkImages(root);
+  const desktop = [];
+  const phone = [];
+  for (const full of files) {
+    try {
+      const st = fs.statSync(full);
+      const size = imageSize(full);
+      const kind = classifyWallpaper(full, size.width, size.height);
+      const item = {
+        path: full,
+        url: pathToFileURL(full).href,
+        name: path.parse(full).name,
+        mtime: Math.max(st.mtimeMs, st.birthtimeMs || 0),
+        group: `Pro drop  /  ${id}`,
+        groupKey: root.toLowerCase(),
+        kind,
+        dropId: String(id),
+        width: size.width,
+        height: size.height,
+      };
+      (kind === 'phone' ? phone : desktop).push(item);
+    } catch {}
+  }
+  return { id: String(id), root, desktop, phone, downloaded: files.length > 0 };
+}
+
+function listLocalDrops() {
+  const root = dropsRoot();
+  if (!fs.existsSync(root)) return [];
+  return fs
+    .readdirSync(root, { withFileTypes: true })
+    .filter((e) => e.isDirectory())
+    .map((e) => scanDrop(e.name));
+}
+
 /* ---------- thumbnails (cache + concurrency queue) ---------- */
 const THUMB_SIZE = { width: 640, height: 400 };
 let running = 0;
@@ -114,51 +195,30 @@ function makeThumb(file) {
         const out = path.join(thumbDir(), key + '.jpg');
         if (fs.existsSync(out)) return resolve(pathToFileURL(out).href);
         fs.mkdirSync(thumbDir(), { recursive: true });
-        // miniatura nativa de Windows (rápida, sin decodificar la imagen completa)
         const img = await nativeImage.createThumbnailFromPath(file, THUMB_SIZE);
         if (!img || img.isEmpty()) return resolve(null);
         await fs.promises.writeFile(out, img.toJPEG(82));
         resolve(pathToFileURL(out).href);
       } catch {
-        resolve(null); // el renderer lo resuelve con su worker
+        resolve(null);
       }
     });
     runQueue();
   });
 }
 
-/* ---------- cache de imágenes escaladas (worker del renderer) ---------- */
-const cacheDir = () => path.join(userDir(), 'cache');
 function inLibrary(file) {
-  const f = path.resolve(file).toLowerCase();
-  return getConfig().folders.some((root) => f.startsWith(path.resolve(root).toLowerCase() + path.sep));
+  const f = path.resolve(file);
+  if (getConfig().folders.some((root) => isInside(f, root))) return true;
+  if (isInside(f, dropsRoot())) return true;
+  return false;
 }
 
 /* ---------- wallpaper (Windows) ---------- */
-const PS_SET = `
-$ErrorActionPreference = 'Stop'
-$p = $env:LUMEN_WALLPAPER
-Set-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop' -Name WallpaperStyle -Value '10'
-Set-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop' -Name TileWallpaper -Value '0'
-Add-Type -TypeDefinition @"
-using System.Runtime.InteropServices;
-public static class LumenWP {
-  [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-  public static extern bool SystemParametersInfo(int a, int b, string c, int d);
-}
-"@
-if (-not [LumenWP]::SystemParametersInfo(20, 0, $p, 3)) { throw 'SPI failed' }
-`;
-
 function setWallpaper(file) {
   return new Promise((resolve, reject) => {
     if (!isWin) return setTimeout(resolve, 400); // modo demo fuera de Windows
-    execFile(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', PS_SET],
-      { env: { ...process.env, LUMEN_WALLPAPER: file }, windowsHide: true, timeout: 20000 },
-      (err) => (err ? reject(err) : resolve())
-    );
+    winWp.setWallpaperSpi(file).then(resolve, reject);
   });
 }
 
@@ -176,6 +236,255 @@ function currentWallpaper() {
       }
     );
   });
+}
+
+function displayList() {
+  return screen.getAllDisplays().map((d, i) => ({
+    id: String(d.id),
+    index: i,
+    label: `Display ${i + 1}`,
+    width: Math.round(d.size.width * d.scaleFactor),
+    height: Math.round(d.size.height * d.scaleFactor),
+    bounds: d.bounds,
+    scaleFactor: d.scaleFactor,
+    primary: !!(d.bounds && screen.getPrimaryDisplay() && d.id === screen.getPrimaryDisplay().id),
+  }));
+}
+
+async function applyWallpaper(file, { monitorId = null, allMonitors = false } = {}) {
+  const displays = displayList();
+  const pro = isProActive();
+  if (!isWin) {
+    await setWallpaper(file);
+    return { ok: true, mode: 'demo' };
+  }
+  if (!pro || displays.length < 2) {
+    await setWallpaper(file);
+    return { ok: true, mode: 'single' };
+  }
+  try {
+    if (allMonitors || !monitorId) {
+      await winWp.setWallpaperAllMonitors(file);
+      return { ok: true, mode: 'all' };
+    }
+    const monitors = await winWp.listMonitors();
+    const display = displays.find((d) => d.id === String(monitorId)) || displays[0];
+    const match = winWp.matchMonitor(monitors, display) || monitors[display.index] || monitors[0];
+    if (!match) {
+      await setWallpaper(file);
+      return { ok: true, mode: 'fallback' };
+    }
+    await winWp.setWallpaperMonitor(match.id, file);
+    const cfg = getConfig();
+    writeConfig({ pro: mergePro(cfg.pro, { monitorAssign: { ...cfg.pro.monitorAssign, [display.id]: file } }) });
+    return { ok: true, mode: 'monitor', monitorId: display.id };
+  } catch {
+    await setWallpaper(file);
+    return { ok: true, mode: 'fallback' };
+  }
+}
+
+/* ---------- Pro session ---------- */
+function isProActive() {
+  return proState.mode === 'pro';
+}
+
+function publicProState() {
+  return {
+    mode: proState.mode,
+    email: proState.email,
+    subscriber: proState.subscriber,
+    drops: proState.drops,
+    billingPortalUrl: proState.billingPortalUrl || BILLING_FALLBACK,
+    appDownloadUrl: proState.appDownloadUrl || '',
+    offline: !!proState.offline,
+    verifiedAt: proState.verifiedAt,
+    siteUrl: LUMEN_SITE,
+  };
+}
+
+function persistSession(token, payload) {
+  const saved = sessionStore.write({
+    token,
+    email: (payload.subscriber && payload.subscriber.email) || payload.email || '',
+    subscriber: payload.subscriber || null,
+    billingPortalUrl: payload.billingPortalUrl || BILLING_FALLBACK,
+    appDownloadUrl: payload.appDownloadUrl || '',
+    drops: Array.isArray(payload.drops) ? payload.drops : [],
+    verifiedAt: Date.now(),
+  });
+  return saved;
+}
+
+function applyFree({ keepCache = false } = {}) {
+  proState = {
+    mode: 'free',
+    email: null,
+    subscriber: null,
+    drops: keepCache ? proState.drops : [],
+    billingPortalUrl: BILLING_FALLBACK,
+    appDownloadUrl: '',
+    offline: false,
+    verifiedAt: null,
+  };
+}
+
+function applyProFromPayload(payload, { offline = false } = {}) {
+  proState = {
+    mode: 'pro',
+    email: (payload.subscriber && payload.subscriber.email) || payload.email || null,
+    subscriber: payload.subscriber || null,
+    drops: Array.isArray(payload.drops) ? payload.drops : [],
+    billingPortalUrl: payload.billingPortalUrl || BILLING_FALLBACK,
+    appDownloadUrl: payload.appDownloadUrl || '',
+    offline,
+    verifiedAt: payload.verifiedAt || Date.now(),
+  };
+}
+
+async function validateSession({ silent = true } = {}) {
+  const stored = sessionStore.read();
+  if (!stored || !stored.token) {
+    applyFree();
+    return publicProState();
+  }
+  const result = await api.me(stored.token);
+  if (result.offline) {
+    if (api.isActiveSubscriber({ authenticated: true, subscriber: stored.subscriber })) {
+      applyProFromPayload(stored, { offline: true });
+    } else {
+      applyFree();
+    }
+    return publicProState();
+  }
+  if (!api.isActiveSubscriber(result)) {
+    sessionStore.clear();
+    applyFree();
+    return publicProState();
+  }
+  persistSession(stored.token, result);
+  applyProFromPayload({ ...result, verifiedAt: Date.now() });
+  return publicProState();
+}
+
+function poolForSource(source) {
+  const cfg = getConfig();
+  if (!source || source.type === 'all') {
+    const items = [];
+    for (const root of cfg.folders) {
+      if (fs.existsSync(root)) items.push(...scanFolder(root).map((i) => i.path));
+    }
+    return items;
+  }
+  if (source.type === 'favorites') return cfg.favorites.filter((p) => fs.existsSync(p));
+  if (source.type === 'folder') {
+    const root = cfg.folders.find((f) => f === source.id) || source.id;
+    return fs.existsSync(root) ? scanFolder(root).map((i) => i.path) : [];
+  }
+  if (source.type === 'collection') {
+    const col = cfg.collections.find((c) => c.id === source.id);
+    return col ? col.items.filter((p) => fs.existsSync(p)) : [];
+  }
+  if (source.type === 'drop') {
+    return scanDrop(source.id).desktop.map((i) => i.path);
+  }
+  return [];
+}
+
+function shufflePool() {
+  const cfg = getConfig();
+  const paths = [];
+  if (cfg.pro.shuffleIncludeFolders) {
+    for (const root of cfg.folders) {
+      if (fs.existsSync(root)) paths.push(...scanFolder(root).map((i) => i.path));
+    }
+  }
+  if (cfg.pro.shuffleIncludeDrops) {
+    for (const drop of listLocalDrops()) {
+      paths.push(...drop.desktop.map((i) => i.path));
+    }
+  }
+  return paths;
+}
+
+async function runShuffle() {
+  if (!isProActive()) throw new Error('Pro required');
+  const cfg = getConfig();
+  let pool = shufflePool();
+  if (cfg.pro.dayNightEnabled) {
+    const period = currentPeriod({ dayStart: cfg.pro.dayStart, nightStart: cfg.pro.nightStart });
+    const source = period === 'night' ? cfg.pro.nightSource : cfg.pro.daySource;
+    const scoped = poolForSource(source);
+    if (scoped.length) pool = scoped;
+  }
+  const { pick, seen } = nextShuffle(pool, cfg.pro.shuffleSeen);
+  if (!pick) throw new Error('Shuffle pool is empty');
+  await applyWallpaper(pick, { allMonitors: true });
+  writeConfig({ lastApplied: pick, pro: mergePro(cfg.pro, { shuffleSeen: seen }) });
+  return { path: pick, seen: seen.length, pool: pool.length };
+}
+
+async function runDayNight() {
+  if (!isProActive()) throw new Error('Pro required');
+  const cfg = getConfig();
+  if (!cfg.pro.dayNightEnabled) return null;
+  const period = currentPeriod({ dayStart: cfg.pro.dayStart, nightStart: cfg.pro.nightStart });
+  const source = period === 'night' ? cfg.pro.nightSource : cfg.pro.daySource;
+  const pool = poolForSource(source);
+  if (!pool.length) return { period, path: null };
+  const pick = pool[Math.floor(Math.random() * pool.length)];
+  await applyWallpaper(pick, { allMonitors: true });
+  writeConfig({ lastApplied: pick });
+  return { period, path: pick };
+}
+
+async function maybeStartupProActions() {
+  if (!isProActive()) return;
+  const cfg = getConfig();
+  try {
+    if (cfg.pro.shuffleOnStartup) await runShuffle();
+    else if (cfg.pro.dayNightEnabled) await runDayNight();
+  } catch {
+    // Keep the picker usable even if an automatic apply fails.
+  }
+}
+
+async function cacheCover(drop) {
+  if (!drop || !drop.coverUrl) return null;
+  const stored = sessionStore.read();
+  const token = stored && stored.token;
+  if (!token) return null;
+  const key = crypto.createHash('md5').update(String(drop.id) + drop.coverUrl).digest('hex');
+  const out = path.join(coverDir(), key + '.img');
+  if (fs.existsSync(out)) return pathToFileURL(out).href;
+  try {
+    const { buf } = await api.fetchAuthed(drop.coverUrl, token, { timeoutMs: 30000 });
+    fs.mkdirSync(coverDir(), { recursive: true });
+    fs.writeFileSync(out, buf);
+    return pathToFileURL(out).href;
+  } catch {
+    return null;
+  }
+}
+
+async function downloadDrop(id) {
+  if (!isProActive()) throw new Error('Pro required');
+  const drop = (proState.drops || []).find((d) => String(d.id) === String(id));
+  if (!drop || !drop.downloadUrl) throw new Error('Drop not found');
+  const stored = sessionStore.read();
+  if (!stored || !stored.token) throw new Error('Not signed in');
+  const { buf } = await api.fetchAuthed(drop.downloadUrl, stored.token, { timeoutMs: 180000 });
+  const dest = dropDir(drop.id);
+  fs.mkdirSync(dropsRoot(), { recursive: true });
+  const zipPath = path.join(dropsRoot(), `${String(drop.id).replace(/[^a-zA-Z0-9._-]/g, '_')}.zip`);
+  fs.writeFileSync(zipPath, buf);
+  if (fs.existsSync(dest)) fs.rmSync(dest, { recursive: true, force: true });
+  fs.mkdirSync(dest, { recursive: true });
+  extractZip(zipPath, dest);
+  try {
+    fs.unlinkSync(zipPath);
+  } catch {}
+  return scanDrop(drop.id);
 }
 
 /* ---------- window ---------- */
@@ -220,11 +529,13 @@ app.on('second-instance', () => {
   }
 });
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  sessionStore = createSessionStore({ userDir: userDir(), safeStorage });
   const raw = readConfig();
   if (raw.autostart === undefined) writeConfig({ autostart: true });
-  // se vuelve a registrar en cada arranque: si mueves la carpeta, la ruta se actualiza sola
   applyAutostart(getConfig().autostart);
+  await validateSession({ silent: true });
+  await maybeStartupProActions();
   createWindow();
 });
 
@@ -236,6 +547,12 @@ ipcMain.handle('state', async () => ({
   current: await currentWallpaper(),
   launchedAtLogin: process.argv.includes('--autostart'),
   platform: process.platform,
+  proState: publicProState(),
+  displays: displayList(),
+  dayNightPeriod: currentPeriod({
+    dayStart: getConfig().pro.dayStart,
+    nightStart: getConfig().pro.nightStart,
+  }),
 }));
 
 ipcMain.handle('add-folders', async (_e, title) => {
@@ -303,7 +620,6 @@ ipcMain.handle('cache-put', async (_e, key, bytes) => {
   return pathToFileURL(out).href;
 });
 
-// lectura asíncrona: no bloquea la ventana aunque el archivo pese 50 MB
 ipcMain.handle('read-image', async (_e, file) => {
   if (!inLibrary(file) || !IMAGE_EXT.has(path.extname(file).toLowerCase())) return null;
   try {
@@ -342,8 +658,13 @@ ipcMain.handle('preview-mode', (_e, on) => {
   return true;
 });
 
-ipcMain.handle('apply', async (_e, file) => {
-  await setWallpaper(file);
+ipcMain.handle('apply', async (_e, file, opts) => {
+  if (!inLibrary(file)) throw new Error('File is not in the library');
+  const options = opts && typeof opts === 'object' ? opts : {};
+  await applyWallpaper(file, {
+    monitorId: options.monitorId || null,
+    allMonitors: options.allMonitors === true || (!options.monitorId && isProActive() && displayList().length > 1),
+  });
   writeConfig({ lastApplied: file });
   return true;
 });
@@ -356,7 +677,7 @@ ipcMain.handle('settings', (_e, patch) => {
   }
   if (Number.isFinite(patch.minutes)) allowed.minutes = Math.max(1, Math.min(30, patch.minutes));
   if (patch.sortDir === 'asc' || patch.sortDir === 'desc') allowed.sortDir = patch.sortDir;
-  if (patch.view === 'all' || patch.view === 'folders') allowed.view = patch.view;
+  if (patch.view === 'all' || patch.view === 'folders' || patch.view === 'pro') allowed.view = patch.view;
   if (['en', 'es', 'de', 'fr', 'pt'].includes(patch.lang)) allowed.lang = patch.lang;
   if (typeof patch.previewFirst === 'boolean') allowed.previewFirst = patch.previewFirst;
   if (Array.isArray(patch.collections)) {
@@ -368,11 +689,144 @@ ipcMain.handle('settings', (_e, patch) => {
         items: c.items.filter((x) => typeof x === 'string'),
       }));
   }
+  if (patch.pro && typeof patch.pro === 'object') {
+    allowed.pro = mergePro(getConfig().pro, patch.pro);
+  }
   return writeConfig(allowed);
 });
 
 ipcMain.on('open-folder', (_e, f) => {
-  if (f && getConfig().folders.includes(f)) shell.openPath(f);
+  if (!f) return;
+  if (getConfig().folders.includes(f) || isInside(f, dropsRoot()) || f === dropsRoot()) shell.openPath(f);
 });
 ipcMain.on('minimize', () => win && win.minimize());
 ipcMain.on('quit', () => app.quit());
+
+ipcMain.handle('open-external', async (_e, url) => {
+  const allowed = [
+    LUMEN_SITE,
+    'https://www.byeasy.tech/lumen',
+    'https://byeasy.tech/lumen',
+    BILLING_FALLBACK,
+    proState.billingPortalUrl,
+    proState.appDownloadUrl,
+  ].filter(Boolean);
+  if (typeof url !== 'string') return false;
+  const ok = allowed.some((a) => url === a || url.startsWith('https://www.byeasy.tech/') || url.startsWith('https://polar.sh/'));
+  if (!ok) return false;
+  await shell.openExternal(url);
+  return true;
+});
+
+ipcMain.handle('auth-request-code', async (_e, email) => {
+  const clean = String(email || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) return { ok: false, error: 'Enter a valid email' };
+  try {
+    const r = await api.requestCode(clean);
+    return { ok: true, delivery: r.delivery, email: clean };
+  } catch (err) {
+    return { ok: false, error: err.message, status: err.status || 0, offline: !!err.offline };
+  }
+});
+
+ipcMain.handle('auth-verify-code', async (_e, email, code) => {
+  const clean = String(email || '').trim().toLowerCase();
+  const digits = String(code || '').replace(/\D/g, '');
+  if (digits.length !== 6) return { ok: false, error: 'Enter the 6-digit code' };
+  try {
+    const verified = await api.verifyCode(clean, digits);
+    const profile = await api.me(verified.token);
+    if (profile.offline) {
+      persistSession(verified.token, { email: verified.email, subscriber: { email: verified.email, status: 'active', plan: 'pro' }, drops: [] });
+      applyProFromPayload({ email: verified.email, subscriber: { email: verified.email, status: 'active', plan: 'pro' }, drops: [] }, { offline: true });
+      return { ok: true, proState: publicProState() };
+    }
+    if (!api.isActiveSubscriber(profile)) {
+      sessionStore.clear();
+      applyFree();
+      return { ok: false, error: 'This email does not have an active Lumen Pro subscription' };
+    }
+    persistSession(verified.token, profile);
+    applyProFromPayload(profile);
+    return { ok: true, proState: publicProState() };
+  } catch (err) {
+    return { ok: false, error: err.message, status: err.status || 0, offline: !!err.offline };
+  }
+});
+
+ipcMain.handle('auth-logout', async () => {
+  const stored = sessionStore.read();
+  if (stored && stored.token) await api.logout(stored.token);
+  sessionStore.clear();
+  applyFree();
+  return publicProState();
+});
+
+ipcMain.handle('auth-refresh', async () => validateSession({ silent: true }));
+
+ipcMain.handle('pro-status', async () => publicProState());
+
+ipcMain.handle('pro-covers', async () => {
+  if (!isProActive()) return {};
+  const map = {};
+  for (const drop of proState.drops || []) {
+    map[drop.id] = await cacheCover(drop);
+  }
+  return map;
+});
+
+ipcMain.handle('pro-local-drops', async () => (isProActive() ? listLocalDrops() : []));
+
+ipcMain.handle('pro-download-drop', async (_e, id) => {
+  try {
+    const scanned = await downloadDrop(id);
+    return { ok: true, drop: scanned };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+ipcMain.handle('pro-choose-drops-dir', async () => {
+  const r = await dialog.showOpenDialog(win, {
+    title: 'Choose Pro Drops folder',
+    properties: ['openDirectory', 'createDirectory'],
+  });
+  if (r.canceled || !r.filePaths[0]) return getConfig().pro.dropsDir;
+  writeConfig({ pro: mergePro(getConfig().pro, { dropsDir: r.filePaths[0] }) });
+  return r.filePaths[0];
+});
+
+ipcMain.handle('pro-shuffle', async () => {
+  try {
+    const r = await runShuffle();
+    return { ok: true, ...r };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+ipcMain.handle('pro-daynight-apply', async () => {
+  try {
+    const r = await runDayNight();
+    return { ok: true, ...(r || {}) };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+ipcMain.handle('displays', async () => displayList());
+
+ipcMain.handle('export-files', async (_e, files) => {
+  const list = Array.isArray(files) ? files.filter((f) => typeof f === 'string' && inLibrary(f)) : [];
+  if (!list.length) return { ok: false };
+  const r = await dialog.showOpenDialog(win, {
+    title: 'Export wallpapers',
+    properties: ['openDirectory', 'createDirectory'],
+  });
+  if (r.canceled || !r.filePaths[0]) return { ok: false, canceled: true };
+  const dest = r.filePaths[0];
+  for (const file of list) {
+    fs.copyFileSync(file, path.join(dest, path.basename(file)));
+  }
+  return { ok: true, dest, count: list.length };
+});

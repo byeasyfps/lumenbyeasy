@@ -17,6 +17,7 @@
         <span class="mark"></span>
         <span class="word">Lumen</span>
         <span class="by">by easy</span>
+        <span class="pro-pill" id="proPill" hidden>Pro</span>
       </div>
       <div class="titlebar-right">
         <div class="timer" id="timer" data-i18n-title="timerTitle">
@@ -40,10 +41,17 @@
         <h1 id="count"></h1>
         <p class="sub" id="sub"></p>
       </div>
-      <button class="random-btn" id="btnRandom">
-        <svg viewBox="0 0 24 24"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
-        <span data-i18n="random"></span>
-      </button>
+      <div class="hero-actions">
+        <button class="ghost-hero locked-ctl" id="btnShuffle">
+          <svg viewBox="0 0 24 24"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
+          <span data-i18n="shuffleNow"></span>
+          <i class="lock-badge" data-lock><svg viewBox="0 0 24 24"><rect x="6" y="11" width="12" height="9" rx="2"/><path d="M8.5 11V8a3.5 3.5 0 0 1 7 0v3"/></svg></i>
+        </button>
+        <button class="random-btn" id="btnRandom">
+          <svg viewBox="0 0 24 24"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
+          <span data-i18n="random"></span>
+        </button>
+      </div>
     </section>
 
     <nav class="toolbar" id="toolbar">
@@ -51,8 +59,13 @@
         <span class="seg-thumb" id="segThumb"></span>
         <button data-view="all" class="on" data-i18n="viewAll"></button>
         <button data-view="folders" data-i18n="viewFolders"></button>
+        <button data-view="pro" id="tabPro"><span data-i18n="viewPro"></span><i class="lock-badge" id="proTabLock" data-lock><svg viewBox="0 0 24 24"><rect x="6" y="11" width="12" height="9" rx="2"/><path d="M8.5 11V8a3.5 3.5 0 0 1 7 0v3"/></svg></i></button>
       </div>
       <div class="tools">
+        <div class="period-chip" id="periodChip" hidden>
+          <span class="period-dot"></span>
+          <span id="periodLabel"></span>
+        </div>
         <button class="tool" id="btnFav" data-i18n-title="favOnlyTitle">
           <svg viewBox="0 0 24 24"><path d="M12 20s-7.5-4.6-7.5-10.1A4.4 4.4 0 0 1 12 7.3a4.4 4.4 0 0 1 7.5 2.6C19.5 15.4 12 20 12 20z"/></svg>
           <span data-i18n="favorites"></span>
@@ -76,10 +89,15 @@
       </div>
     </main>
 
+    <section class="pro-view" id="proView" hidden>
+      <div class="pro-scroll" id="proScroll"></div>
+    </section>
+
     <!-- Ajustes -->
     <div class="scrim" id="scrim"></div>
     <aside class="panel" id="panel">
       <h3 data-i18n="settings"></h3>
+      <div class="account-box" id="accountBox"></div>
       <label class="row">
         <span data-i18n="autostart"></span>
         <input type="checkbox" id="optAutostart" class="switch" />
@@ -131,6 +149,49 @@
       </div>
     </div>
 
+    <!-- Sign in -->
+    <div class="modal" id="signinModal">
+      <div class="dialog signin" id="signinDialog" role="dialog">
+        <button class="icon-btn signin-close" id="signinClose" data-i18n-title="close">
+          <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg>
+        </button>
+        <p class="eyebrow-mini" data-i18n="proEyebrow"></p>
+        <h3 id="signinTitle" data-i18n="signInTitle"></h3>
+        <p id="signinText" data-i18n="signInText"></p>
+        <div id="signinEmailStep">
+          <input id="signinEmail" type="email" maxlength="120" autocomplete="email" spellcheck="false" data-i18n-placeholder="emailPlaceholder" />
+          <button type="button" class="primary wide" id="signinSend" data-i18n="sendCode"></button>
+        </div>
+        <div id="signinCodeStep" hidden>
+          <p class="code-hint" id="codeHint"></p>
+          <div class="otp" id="otpRow">
+            <input maxlength="1" inputmode="numeric" autocomplete="one-time-code" />
+            <input maxlength="1" inputmode="numeric" />
+            <input maxlength="1" inputmode="numeric" />
+            <input maxlength="1" inputmode="numeric" />
+            <input maxlength="1" inputmode="numeric" />
+            <input maxlength="1" inputmode="numeric" />
+          </div>
+          <button type="button" class="primary wide" id="signinVerify" data-i18n="verifyCode"></button>
+          <button type="button" class="text-link" id="signinBack" data-i18n="useDifferentEmail"></button>
+        </div>
+        <p class="signin-error" id="signinError" hidden></p>
+      </div>
+    </div>
+
+    <!-- Monitor selector -->
+    <div class="modal" id="monitorModal">
+      <div class="dialog monitors" role="dialog">
+        <h3 data-i18n="chooseDisplay"></h3>
+        <p data-i18n="chooseDisplayText"></p>
+        <div class="monitor-grid" id="monitorGrid"></div>
+        <div class="btn-row">
+          <button type="button" class="ghost" id="monitorCancel" data-i18n="cancel"></button>
+          <button type="button" class="primary small" id="monitorAll" data-i18n="allDisplays"></button>
+        </div>
+      </div>
+    </div>
+
     <!-- Aplicado -->
     <div class="applied" id="applied">
       <div class="applied-bg" id="appliedBg"></div>
@@ -175,5 +236,6 @@
 
   <script src="i18n.js"></script>
   <script src="renderer.js"></script>
+  <script src="pro-ui.js"></script>
 </body>
 </html>
