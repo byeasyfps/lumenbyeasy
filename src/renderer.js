@@ -38,6 +38,10 @@ let emptyAction = null;
 let previewFirst = true;
 let previewing = null; // { list, i }
 let pvSize = { w: 1920, h: 1080 };
+let holdTimer = false;
+let applyOpts = null;
+let dayNightPeriod = 'day';
+let proSettings = {};
 
 /* ---------- utils ---------- */
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -163,7 +167,7 @@ function startTimer() {
   clearInterval(tick);
   tick = setInterval(() => {
     // en pausa mientras aplicas un wallpaper o editas una carpeta
-    if (busy || selecting || modalOpen || previewing) {
+    if (busy || selecting || modalOpen || previewing || holdTimer || view === 'pro' || $('signinModal').classList.contains('show') || $('upsellModal').classList.contains('show')) {
       startedAt += 1000;
       return;
     }
@@ -227,6 +231,7 @@ function sortList(list) {
 }
 // null = vista general de carpetas
 function currentList() {
+  if (view === 'pro') return [];
   if (selecting) return sortList(items.slice());
   if (view === 'folders') {
     const c = col(openCol);
@@ -369,6 +374,19 @@ function makeColHead(c) {
 
 /* ---------- render ---------- */
 function render({ animate = true } = {}) {
+  if (view === 'pro') {
+    empty.hidden = true;
+    const unlocked = window.LumenPro && window.LumenPro.isPro();
+    $('count').textContent = t('proLockedTitle');
+    $('sub').textContent = unlocked ? t('featDropsText') : t('proLockedSub');
+    $('btnFav').hidden = true;
+    $('btnSort').hidden = true;
+    btnRandom.hidden = true;
+    return;
+  }
+  $('btnFav').hidden = false;
+  $('btnSort').hidden = false;
+  btnRandom.hidden = false;
   const list = currentList();
 
   const first = new Map();
@@ -565,6 +583,14 @@ async function toggleFav(path, burst) {
 /* ---------- apply ---------- */
 async function choose(path, fromRandom = false) {
   if (busy || selecting) return;
+  if (!applyOpts) {
+    const opts = await resolveApplyOpts();
+    if (opts === null && window.LumenPro && window.LumenPro.isPro()) {
+      const displays = await api.displays();
+      if (displays.length > 1) return;
+    }
+    applyOpts = opts;
+  }
   busy = true;
   const item = byPath.get(path);
   const card = cards.get(path);
@@ -588,7 +614,8 @@ async function choose(path, fromRandom = false) {
 
   const started = Date.now();
   try {
-    await api.apply(item.path);
+    await api.apply(item.path, applyOpts || undefined);
+    applyOpts = null;
     const wait = 700 - (Date.now() - started);
     if (wait > 0) await sleep(wait);
     overlay.classList.add('done');
@@ -604,8 +631,19 @@ async function choose(path, fromRandom = false) {
 }
 
 /* ---------- preview ---------- */
-function pick(path) {
+async function resolveApplyOpts() {
+  if (!window.LumenPro || !window.LumenPro.isPro()) return null;
+  const choice = await window.LumenPro.chooseMonitor();
+  return choice;
+}
+async function pick(path) {
   if (busy || selecting) return;
+  const opts = await resolveApplyOpts();
+  if (opts === null && window.LumenPro && window.LumenPro.isPro()) {
+    const displays = await api.displays();
+    if (displays.length > 1) return;
+  }
+  applyOpts = opts;
   previewFirst ? openPreview(path) : choose(path);
 }
 let pvToken = 0;
@@ -670,6 +708,14 @@ function stepPreview(d) {
 }
 async function applyPreview() {
   if (!previewing || busy) return;
+  if (!applyOpts) {
+    const opts = await resolveApplyOpts();
+    if (opts === null && window.LumenPro && window.LumenPro.isPro()) {
+      const displays = await api.displays();
+      if (displays.length > 1) return;
+    }
+    applyOpts = opts;
+  }
   busy = true;
   const item = byPath.get(previewing.list[previewing.i]);
   const pv = $('preview');
@@ -678,7 +724,8 @@ async function applyPreview() {
   $('pvDoneTitle').textContent = t('applying');
   const started = Date.now();
   try {
-    await api.apply(item.path);
+    await api.apply(item.path, applyOpts || undefined);
+    applyOpts = null;
     const wait = 700 - (Date.now() - started);
     if (wait > 0) await sleep(wait);
     pv.classList.add('done');
@@ -779,6 +826,7 @@ $('seg').onclick = (e) => {
   paintSeg();
   api.settings({ view });
   library.scrollTo({ top: 0 });
+  if (window.LumenPro) window.LumenPro.onView(view, { collections, folders });
   render({ animate: false });
 };
 $('btnSort').onclick = () => {
@@ -847,6 +895,7 @@ $('optLang').onchange = (e) => {
   for (const c of cards.values()) io.unobserve(c);
   cards.clear(); // las tarjetas guardan textos traducidos
   render({ animate: false });
+  if (window.LumenPro) window.LumenPro.refreshI18n();
 };
 $('optPreview').onchange = (e) => {
   previewFirst = e.target.checked;
@@ -877,11 +926,34 @@ window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') ask.cancel && ask.cancel();
     return;
   }
+  if ($('signinModal').classList.contains('show')) {
+    if (e.key === 'Escape') $('signinClose').click();
+    return;
+  }
+  if ($('upsellModal').classList.contains('show')) {
+    if (e.key === 'Escape') $('upsellClose').click();
+    return;
+  }
+  if ($('monitorModal').classList.contains('show')) {
+    if (e.key === 'Escape') $('monitorCancel').click();
+    return;
+  }
   if (e.key === 'Escape') {
     if (shell.classList.contains('open')) togglePanel(false);
     else if (selecting) endSelect(false);
     else if (view === 'folders' && openCol) openCollection(null);
+    else if (view === 'pro') {
+      view = 'all';
+      paintSeg();
+      api.settings({ view });
+      if (window.LumenPro) window.LumenPro.onView(view, { collections, folders });
+      render({ animate: false });
+    }
     else closeApp();
+    return;
+  }
+  if ((e.key === 's' || e.key === 'S') && !e.ctrlKey && !selecting && window.LumenPro) {
+    $('btnShuffle').click();
     return;
   }
   if ((e.key === 'r' || e.key === 'R') && !e.ctrlKey && !selecting) randomPick();
@@ -896,6 +968,8 @@ window.addEventListener('keydown', (e) => {
   favs = new Set(st.favorites);
   collections = st.collections || [];
   current = st.current || st.lastApplied;
+  dayNightPeriod = st.dayNightPeriod || 'day';
+  proSettings = st.pro || {};
   window.lang = I18N[st.lang] ? st.lang : 'en';
   const sel = $('optLang');
   sel.innerHTML = Object.entries(I18N).map(([k, v]) => `<option value="${k}">${v._name}</option>`).join('');
@@ -910,5 +984,32 @@ window.addEventListener('keydown', (e) => {
   await document.fonts.ready;
   paintSeg();
   startTimer();
+  window.LumenApp = {
+    toast,
+    pick,
+    load,
+    ingest(extra) {
+      for (const it of extra || []) {
+        if (!byPath.has(it.path)) {
+          items.push(it);
+          byPath.set(it.path, it);
+        } else {
+          Object.assign(byPath.get(it.path), it);
+        }
+      }
+    },
+    setView(v) {
+      view = v;
+      paintSeg();
+      api.settings({ view });
+      if (window.LumenPro) window.LumenPro.onView(view, { collections, folders });
+      render({ animate: false });
+    },
+    setHold(on) { holdTimer = !!on; },
+    period() { return dayNightPeriod; },
+  };
+  for (let i = 0; i < 50 && !window.LumenPro; i++) await sleep(20);
+  if (window.LumenPro) await window.LumenPro.init(st);
+  if (view === 'pro' && window.LumenPro) await window.LumenPro.onView('pro', { collections, folders });
   await load();
 })();

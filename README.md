@@ -2,6 +2,8 @@
 
 A minimalist wallpaper picker for Windows. It opens when you turn on your PC, you pick a wallpaper, and it closes so nothing runs in the background.
 
+Version 2.0.0 keeps the free picker intact and adds Lumen Pro: passwordless email sign-in, monthly drops, smart shuffle, multi-monitor wallpapers, and day & night collections.
+
 ![Lumen](docs/hero.webp)
 
 ## Download
@@ -20,6 +22,7 @@ Windows may show "Windows protected your PC" because the app is not code-signed 
 - Favorites with a double-click
 - Several source folders, subfolders included
 - English, Spanish, German, French and Portuguese
+- Lumen Pro (optional): monthly drops, smart shuffle, multi-monitor, day & night, email sign-in
 
 ## Build from source
 
