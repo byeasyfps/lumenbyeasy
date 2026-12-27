@@ -775,8 +775,11 @@ select.lang option { background: #161618; color: #f4f4f5; }
 .drop-grid .card img { opacity: 1; transform: none; filter: none; }
 
 /* ---------- Free Pro upsell + locked drops ---------- */
-.dialog.upsell { width: 500px; max-height: calc(100% - 36px); overflow: auto; position: relative; padding: 20px 22px 16px; }
-.dialog.upsell h3 { font-size: 20px; letter-spacing: -0.03em; }
+.dialog.upsell {
+  width: 500px; max-height: calc(100% - 36px); overflow: hidden; position: relative;
+  padding: 20px 22px 0; display: flex; flex-direction: column;
+}
+.dialog.upsell > h3 { font-size: 20px; letter-spacing: -0.03em; }
 .dialog.upsell > p { font-size: 12.5px; }
 .upsell-modal .dialog.upsell {
   transform: translateY(18px) scale(0.94);
@@ -817,22 +820,32 @@ select.lang option { background: #161618; color: #f4f4f5; }
   backdrop-filter: blur(14px); color: #fff;
 }
 .drop-lock svg { width: 12px; height: 12px; }
-.locked-drop.compact { grid-template-columns: 132px 1fr; padding: 6px; }
+.locked-drop.compact {
+  grid-template-columns: 148px 1fr; gap: 12px; padding: 6px; align-items: center;
+}
+.locked-drop.compact .drop-cover { aspect-ratio: 16/10; min-height: 0; }
+.locked-drop.compact .drop-body { min-width: 0; padding: 4px 6px 4px 0; }
+.locked-drop.compact .drop-body small { font-size: 10px; }
+.locked-drop.compact .drop-body h3 {
+  margin-top: 3px; font-size: 14px; letter-spacing: -0.02em; line-height: 1.3;
+}
+.locked-drop.compact .drop-lock { inset: auto 8px 8px auto; padding: 5px 8px; font-size: 10px; }
 .dialog.upsell .primary.wide { margin-top: 10px; }
+.dialog.upsell .text-link.faint { margin-bottom: 12px; }
 .upsell-timer {
-  position: sticky; bottom: -16px; left: 0; right: 0;
-  height: 2px; margin: 14px -22px -16px;
-  background: rgba(255, 255, 255, 0.06);
+  height: 3px; margin: 0 -22px; flex: none;
+  background: rgba(255, 255, 255, 0.08);
   overflow: hidden; pointer-events: none;
 }
 .upsell-timer[hidden] { display: none; }
 .upsell-timer i {
   display: block; height: 100%; width: 100%;
   transform-origin: left center;
-  background: rgba(255, 255, 255, 0.42);
+  background: rgba(255, 255, 255, 0.55);
   transition: transform 0.08s linear;
 }
 .locked-drop.placeholder .drop-cover { min-height: 92px; }
+.locked-drop.compact.placeholder .drop-cover { min-height: 0; }
 .shimmer-ph {
   background: linear-gradient(110deg, #111113 30%, #1c1c20 50%, #111113 70%) 0 0 / 300% 100%;
   animation: shimmer 1.6s linear infinite;
