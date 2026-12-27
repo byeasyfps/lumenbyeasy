@@ -775,7 +775,7 @@ select.lang option { background: #161618; color: #f4f4f5; }
 .drop-grid .card img { opacity: 1; transform: none; filter: none; }
 
 /* ---------- Free Pro upsell + locked drops ---------- */
-.dialog.upsell { width: 500px; max-height: calc(100% - 36px); overflow: auto; position: relative; padding: 20px 22px 14px; }
+.dialog.upsell { width: 500px; max-height: calc(100% - 36px); overflow: auto; position: relative; padding: 20px 22px 16px; }
 .dialog.upsell h3 { font-size: 20px; letter-spacing: -0.03em; }
 .dialog.upsell > p { font-size: 12.5px; }
 .upsell-modal .dialog.upsell {
@@ -819,6 +819,19 @@ select.lang option { background: #161618; color: #f4f4f5; }
 .drop-lock svg { width: 12px; height: 12px; }
 .locked-drop.compact { grid-template-columns: 132px 1fr; padding: 6px; }
 .dialog.upsell .primary.wide { margin-top: 10px; }
+.upsell-timer {
+  position: sticky; bottom: -16px; left: 0; right: 0;
+  height: 2px; margin: 14px -22px -16px;
+  background: rgba(255, 255, 255, 0.06);
+  overflow: hidden; pointer-events: none;
+}
+.upsell-timer[hidden] { display: none; }
+.upsell-timer i {
+  display: block; height: 100%; width: 100%;
+  transform-origin: left center;
+  background: rgba(255, 255, 255, 0.42);
+  transition: transform 0.08s linear;
+}
 .locked-drop.placeholder .drop-cover { min-height: 92px; }
 .shimmer-ph {
   background: linear-gradient(110deg, #111113 30%, #1c1c20 50%, #111113 70%) 0 0 / 300% 100%;
