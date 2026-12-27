@@ -12,6 +12,7 @@ const { currentPeriod } = require('./lib/daynight');
 const { extractZip } = require('./lib/unzip');
 const { IMAGE_EXT, isInside, classifyWallpaper, walkImages } = require('./lib/paths');
 const { sanitizePro, mergePro } = require('./lib/pro-config');
+const { sanitizeUpsell, recordLaunch, shouldAutoShow, markShown, markDismissed } = require('./lib/upsell');
 const winWp = require('./lib/win-wallpaper');
 
 const isWin = process.platform === 'win32';
@@ -28,6 +29,7 @@ const configPath = () => path.join(userDir(), 'config.json');
 const thumbDir = () => path.join(userDir(), 'thumbs');
 const cacheDir = () => path.join(userDir(), 'cache');
 const coverDir = () => path.join(userDir(), 'pro-covers');
+const publicCoverDir = () => path.join(userDir(), 'public-covers');
 const defaultDropsDir = () => path.join(userDir(), 'pro-drops');
 
 let sessionStore = null;
@@ -72,6 +74,7 @@ function getConfig() {
     lang: ['en', 'es', 'de', 'fr', 'pt'].includes(c.lang) ? c.lang : 'en',
     previewFirst: c.previewFirst !== false,
     pro: sanitizePro(c.pro),
+    upsell: sanitizeUpsell(c.upsell),
   };
 }
 
@@ -449,6 +452,32 @@ async function maybeStartupProActions() {
   }
 }
 
+let publicDropCache = { drops: [], offline: false, fetchedAt: 0 };
+
+async function loadPublicDrops() {
+  try {
+    publicDropCache = { ...(await api.publicDrops()), fetchedAt: Date.now() };
+  } catch {
+    publicDropCache = { drops: [], offline: true, fetchedAt: Date.now() };
+  }
+  return publicDropCache;
+}
+
+async function cachePublicCover(drop) {
+  if (!drop || !drop.coverUrl) return null;
+  const key = crypto.createHash('md5').update(String(drop.id) + drop.coverUrl).digest('hex');
+  const out = path.join(publicCoverDir(), key + '.img');
+  if (fs.existsSync(out)) return pathToFileURL(out).href;
+  try {
+    const { buf } = await api.fetchPublic(drop.coverUrl, { timeoutMs: 30000 });
+    fs.mkdirSync(publicCoverDir(), { recursive: true });
+    fs.writeFileSync(out, buf);
+    return pathToFileURL(out).href;
+  } catch {
+    return null;
+  }
+}
+
 async function cacheCover(drop) {
   if (!drop || !drop.coverUrl) return null;
   const stored = sessionStore.read();
@@ -534,7 +563,9 @@ app.whenReady().then(async () => {
   const raw = readConfig();
   if (raw.autostart === undefined) writeConfig({ autostart: true });
   applyAutostart(getConfig().autostart);
+  writeConfig({ upsell: recordLaunch(getConfig().upsell) });
   await validateSession({ silent: true });
+  await loadPublicDrops();
   await maybeStartupProActions();
   createWindow();
 });
@@ -553,6 +584,9 @@ ipcMain.handle('state', async () => ({
     dayStart: getConfig().pro.dayStart,
     nightStart: getConfig().pro.nightStart,
   }),
+  publicDrops: publicDropCache.drops || [],
+  publicDropsOffline: !!publicDropCache.offline,
+  showUpsell: shouldAutoShow(getConfig().upsell, { isPro: isProActive() }),
 }));
 
 ipcMain.handle('add-folders', async (_e, title) => {
@@ -773,6 +807,28 @@ ipcMain.handle('pro-covers', async () => {
     map[drop.id] = await cacheCover(drop);
   }
   return map;
+});
+
+ipcMain.handle('public-drops', async () => {
+  if (!publicDropCache.fetchedAt) await loadPublicDrops();
+  const drops = publicDropCache.drops || [];
+  const covers = {};
+  for (const drop of drops) {
+    covers[drop.id] = await cachePublicCover(drop);
+  }
+  return { drops, covers, offline: !!publicDropCache.offline };
+});
+
+ipcMain.handle('upsell-shown', async () => {
+  const upsell = markShown(getConfig().upsell);
+  writeConfig({ upsell });
+  return upsell;
+});
+
+ipcMain.handle('upsell-dismissed', async () => {
+  const upsell = markDismissed(getConfig().upsell);
+  writeConfig({ upsell });
+  return upsell;
 });
 
 ipcMain.handle('pro-local-drops', async () => (isProActive() ? listLocalDrops() : []));

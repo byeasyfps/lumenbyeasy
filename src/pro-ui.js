@@ -15,6 +15,8 @@
   let signinEmail = '';
   let openDropId = null;
   let dropKind = 'desktop';
+  let publicCatalog = { drops: [], covers: {}, offline: false };
+  let upsellOpen = false;
 
   const isPro = () => proState && proState.mode === 'pro';
 
@@ -74,6 +76,34 @@
     if (out) out.onclick = signOut;
   }
 
+  function placeholderDrops() {
+    return [
+      { id: 'soon', title: t('dropComingSoonTitle'), dropMonth: t('latestDrop'), description: t('dropsEmptyText'), tags: ['4K', '8K'], placeholder: true },
+      { id: 'archive', title: t('archiveIncluded'), dropMonth: t('dropsTitle'), description: t('featDropsText'), tags: ['Pro'], placeholder: true },
+    ];
+  }
+
+  function catalogDrops() {
+    return publicCatalog.drops && publicCatalog.drops.length ? publicCatalog.drops : placeholderDrops();
+  }
+
+  function lockedDropCard(drop, { compact = false } = {}) {
+    const cover = publicCatalog.covers[drop.id];
+    const tags = Array.isArray(drop.tags) ? drop.tags : [];
+    return `<article class="drop-card locked-drop ${compact ? 'compact' : ''} ${drop.placeholder ? 'placeholder' : ''}" data-locked-drop="${esc(drop.id)}">
+      <div class="drop-cover">
+        ${cover ? `<img src="${esc(cover)}" alt="" />` : '<div class="drop-ph shimmer-ph"></div>'}
+        <div class="drop-lock">${LOCK}<span>${esc(t('unlockPro'))}</span></div>
+      </div>
+      <div class="drop-body">
+        <small>${esc(drop.dropMonth || t('latestDrop'))}</small>
+        <h3>${esc(drop.title || drop.id)}</h3>
+        ${compact ? '' : `<p>${esc(drop.description || '')}</p>
+        <div class="tags">${tags.map((x) => `<span>${esc(x)}</span>`).join('')}</div>`}
+      </div>
+    </article>`;
+  }
+
   function featureCards() {
     const feats = [
       ['featDrops', 'featDropsText'],
@@ -81,19 +111,23 @@
       ['featMonitors', 'featMonitorsText'],
       ['featDayNight', 'featDayNightText'],
     ];
+    const drops = catalogDrops();
     return `<div class="pro-hero">
-        <p class="eyebrow-mini">${esc(t('proEyebrow'))}</p>
-        <h2>${esc(t('proLockedTitle'))}</h2>
-        <p>${esc(t('proLockedSub'))}</p>
         <div class="pro-cta">
-          <button class="primary" id="proGet">${esc(t('getPro'))}</button>
+          <button class="primary shimmer" id="proGet">${esc(t('getPro'))}</button>
           <button class="ghost" id="proSign">${esc(t('signInPro'))}</button>
         </div>
       </div>
+      <section class="pro-block" id="lockedDropsBlock">
+        <div class="pro-block-h">
+          <div><h3>${esc(t('dropsTitle'))}</h3><p>${esc(t('featDropsText'))}</p></div>
+        </div>
+        <div class="drop-list">${drops.map((d) => lockedDropCard(d)).join('')}</div>
+      </section>
       <div class="pro-feats">
         ${feats
           .map(
-            ([a, b]) => `<article class="pro-feat locked">
+            ([a, b]) => `<article class="pro-feat locked" data-locked-feat>
             <i class="lock-badge on">${LOCK}</i>
             <h3>${esc(t(a))}</h3>
             <p>${esc(t(b))}</p>
@@ -237,9 +271,13 @@
     const root = $('proScroll');
     if (!root) return;
     if (!isPro()) {
+      publicCatalog = await api.publicDrops();
       root.innerHTML = featureCards();
       $('proGet').onclick = () => api.openExternal('https://www.byeasy.tech/lumen');
       $('proSign').onclick = openSignIn;
+      root.querySelectorAll('[data-locked-drop], [data-locked-feat]').forEach((el) => {
+        el.onclick = () => openUpsell({ force: true });
+      });
       return;
     }
     try {
@@ -351,12 +389,55 @@
 
   async function doShuffle() {
     if (!isPro()) {
-      window.LumenApp.setView('pro');
+      openUpsell({ force: true });
       return;
     }
     const r = await api.shuffle();
     if (!r.ok) return window.LumenApp.toast(r.error || t('shuffleFail'));
     window.LumenApp.toast(t('shuffleDone'));
+  }
+
+  function upsellDropHtml() {
+    const latest = catalogDrops()[0];
+    return `<p class="eyebrow-mini">${esc(t('latestDrop'))}</p>${lockedDropCard(latest, { compact: true })}`;
+  }
+
+  async function fillUpsell() {
+    publicCatalog = await api.publicDrops();
+    $('upsellDrop').innerHTML = upsellDropHtml();
+    const feats = [
+      ['featDrops', 'featDropsText'],
+      ['featShuffle', 'featShuffleText'],
+      ['featMonitors', 'featMonitorsText'],
+      ['featDayNight', 'featDayNightText'],
+    ];
+    $('upsellFeats').innerHTML = feats
+      .map(
+        ([a, b], i) => `<article class="upsell-feat" style="animation-delay:${80 + i * 70}ms">
+          <b>${esc(t(a))}</b><span>${esc(t(b))}</span>
+        </article>`
+      )
+      .join('');
+    const locked = $('upsellDrop').querySelector('[data-locked-drop]');
+    if (locked) locked.onclick = () => api.openExternal('https://www.byeasy.tech/lumen');
+  }
+
+  async function openUpsell({ force = false, auto = false } = {}) {
+    if (isPro()) return;
+    if (!force && !auto) return;
+    await fillUpsell();
+    $('upsellModal').classList.add('show');
+    upsellOpen = true;
+    pause(true);
+    if (auto) await api.upsellShown();
+  }
+
+  async function closeUpsell({ dismissed = true } = {}) {
+    if (!upsellOpen) return;
+    $('upsellModal').classList.remove('show');
+    upsellOpen = false;
+    pause(false);
+    if (dismissed) await api.upsellDismissed();
   }
 
   function openSignIn() {
@@ -494,6 +575,14 @@
     });
     $('signinModal').onclick = (e) => e.target === $('signinModal') && closeSignIn();
     $('btnShuffle').onclick = doShuffle;
+    $('upsellClose').onclick = () => closeUpsell();
+    $('upsellLater').onclick = () => closeUpsell();
+    $('upsellGet').onclick = () => api.openExternal('https://www.byeasy.tech/lumen');
+    $('upsellSign').onclick = () => {
+      closeUpsell({ dismissed: true });
+      openSignIn();
+    };
+    $('upsellModal').onclick = (e) => e.target === $('upsellModal') && closeUpsell();
   }
   bindUi();
   paintLocks();
@@ -509,7 +598,9 @@
       paintLocks();
       paintAccount();
       bindUi();
+      publicCatalog = await api.publicDrops();
       if (st.view === 'pro') await renderPro();
+      if (st.showUpsell && !isPro()) await openUpsell({ auto: true });
     },
     onView: async (view, ctx) => {
       if (ctx) {
@@ -531,6 +622,9 @@
       if (!$('proView').hidden) await renderPro();
     },
     openSignIn,
+    openUpsell,
+    closeUpsell,
+    isUpsellOpen: () => upsellOpen,
     chooseMonitor,
     paintLocks,
   };

@@ -167,7 +167,7 @@ function startTimer() {
   clearInterval(tick);
   tick = setInterval(() => {
     // en pausa mientras aplicas un wallpaper o editas una carpeta
-    if (busy || selecting || modalOpen || previewing || holdTimer || view === 'pro' || $('signinModal').classList.contains('show')) {
+    if (busy || selecting || modalOpen || previewing || holdTimer || view === 'pro' || $('signinModal').classList.contains('show') || $('upsellModal').classList.contains('show')) {
       startedAt += 1000;
       return;
     }
@@ -928,6 +928,10 @@ window.addEventListener('keydown', (e) => {
   }
   if ($('signinModal').classList.contains('show')) {
     if (e.key === 'Escape') $('signinClose').click();
+    return;
+  }
+  if ($('upsellModal').classList.contains('show')) {
+    if (e.key === 'Escape') $('upsellClose').click();
     return;
   }
   if ($('monitorModal').classList.contains('show')) {

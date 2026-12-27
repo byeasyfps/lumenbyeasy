@@ -129,6 +129,19 @@ const server = http.createServer((req, res) => {
       });
     }
     if (req.method === 'POST' && req.url === '/api/auth/logout') return json(res, 200, { ok: true });
+    if (req.method === 'GET' && req.url === '/api/drops/public') {
+      return json(res, 200, {
+        drops: drops.map((d) => ({
+          id: d.id,
+          dropMonth: d.dropMonth,
+          title: d.title,
+          description: d.description,
+          tags: d.tags,
+          coverUrl: d.coverUrl,
+          createdAt: d.createdAt,
+        })),
+      });
+    }
     if (req.method === 'GET' && req.url.startsWith('/covers/')) {
       res.writeHead(200, { 'Content-Type': 'image/png' });
       return res.end(COVER);

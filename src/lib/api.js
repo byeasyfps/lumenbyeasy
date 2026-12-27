@@ -148,6 +148,46 @@ function isActiveSubscriber(payload) {
   );
 }
 
+function normalizePublicDrop(drop) {
+  if (!drop || typeof drop !== 'object') return null;
+  const id = drop.id == null ? '' : String(drop.id);
+  if (!id) return null;
+  return {
+    id,
+    dropMonth: drop.dropMonth ? String(drop.dropMonth) : '',
+    title: drop.title ? String(drop.title) : id,
+    description: drop.description ? String(drop.description) : '',
+    tags: Array.isArray(drop.tags) ? drop.tags.map((x) => String(x)) : [],
+    coverUrl: drop.coverUrl ? absUrl(String(drop.coverUrl)) : '',
+    createdAt: drop.createdAt ? String(drop.createdAt) : '',
+  };
+}
+
+async function publicDrops() {
+  try {
+    const { status, data } = await request('/api/drops/public');
+    if (status === 200 && data && Array.isArray(data.drops)) {
+      const drops = data.drops.map(normalizePublicDrop).filter(Boolean);
+      return {
+        drops,
+        offline: false,
+        status,
+        empty: drops.length === 0,
+      };
+    }
+    return { drops: [], offline: false, status, empty: true };
+  } catch (err) {
+    if (err instanceof ApiError && err.offline) {
+      return { drops: [], offline: true, status: 0, empty: true };
+    }
+    throw err;
+  }
+}
+
+async function fetchPublic(pathOrUrl, { timeoutMs = 30000 } = {}) {
+  return fetchAuthed(pathOrUrl, null, { timeoutMs });
+}
+
 module.exports = {
   DEFAULT_BASE,
   apiBase,
@@ -159,5 +199,8 @@ module.exports = {
   me,
   logout,
   fetchAuthed,
+  fetchPublic,
+  publicDrops,
+  normalizePublicDrop,
   isActiveSubscriber,
 };

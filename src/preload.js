@@ -31,4 +31,7 @@ contextBridge.exposeInMainWorld('lumen', {
   applyDayNight: () => ipcRenderer.invoke('pro-daynight-apply'),
   displays: () => ipcRenderer.invoke('displays'),
   exportFiles: (files) => ipcRenderer.invoke('export-files', files),
+  publicDrops: () => ipcRenderer.invoke('public-drops'),
+  upsellShown: () => ipcRenderer.invoke('upsell-shown'),
+  upsellDismissed: () => ipcRenderer.invoke('upsell-dismissed'),
 });

@@ -21,4 +21,14 @@ describe('live production API contract', () => {
     const body = await res.json();
     assert.equal(typeof body.error, 'string');
   });
+
+  it('GET /api/drops/public returns a catalog or a graceful missing endpoint', async () => {
+    const res = await fetch('https://www.byeasy.tech/api/drops/public', { headers: { Accept: 'application/json' } });
+    if (res.status === 200) {
+      const body = await res.json();
+      assert.equal(Array.isArray(body.drops), true);
+      return;
+    }
+    assert.equal(res.status, 404);
+  });
 });
